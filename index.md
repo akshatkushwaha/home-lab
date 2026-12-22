@@ -1,143 +1,260 @@
 ---
 layout: default
-title: "Madcow Homelab"
-description: "Self-Hosted Infrastructure, Services, and Private Cloud Portal"
+title: "Madcow"
+description: "Private Family & Friends Services"
 ---
 
-# Madcow Homelab
+<style>
+  :root {
+    --mc-bg: #f6f8fa;
+    --mc-card: #ffffff;
+    --mc-border: #d8dee4;
+    --mc-text: #1f2328;
+    --mc-muted: #59636e;
+    --mc-accent: #0969da;
+    --mc-accent-hover: #0550ae;
+    --mc-notice-bg: #eef5ff;
+    --mc-notice-border: #b6d4fe;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --mc-bg: #0d1117;
+      --mc-card: #161b22;
+      --mc-border: #30363d;
+      --mc-text: #e6edf3;
+      --mc-muted: #8b949e;
+      --mc-accent: #2f81f7;
+      --mc-accent-hover: #58a6ff;
+      --mc-notice-bg: #122036;
+      --mc-notice-border: #1f4b82;
+    }
+  }
+  body {
+    background: var(--mc-bg) !important;
+    color: var(--mc-text) !important;
+  }
+  .container-lg > h1:first-child {
+    display: none;
+  }
+  .mc-portal {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--mc-text);
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 0.5rem 0 2rem;
+  }
+  .mc-header {
+    margin-bottom: 1.5rem;
+  }
+  .mc-header h1 {
+    margin: 0 0 0.35rem;
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+  .mc-subtitle {
+    margin: 0;
+    color: var(--mc-muted);
+    font-size: 1rem;
+  }
+  .mc-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.9rem 1.1rem;
+    margin: 1.25rem 0 1.75rem;
+    background: var(--mc-notice-bg);
+    border: 1px solid var(--mc-notice-border);
+    border-radius: 10px;
+    font-size: 0.92rem;
+    line-height: 1.5;
+  }
+  .mc-notice strong {
+    font-weight: 600;
+  }
+  .mc-section-title {
+    margin: 0 0 1rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--mc-muted);
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+  .mc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 1.1rem;
+  }
+  .mc-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--mc-card);
+    border: 1px solid var(--mc-border);
+    border-radius: 12px;
+    padding: 1.25rem;
+    text-decoration: none !important;
+    color: inherit !important;
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .mc-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--mc-accent);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+    text-decoration: none !important;
+  }
+  .mc-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+  }
+  .mc-card-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 650;
+    color: var(--mc-text);
+  }
+  .mc-badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .mc-badge-media { background: #fff1e5; color: #bc4c00; }
+  .mc-badge-photos { background: #fbefff; color: #6639ba; }
+  .mc-badge-security { background: #ddf4ff; color: #0969da; }
+  .mc-badge-tools { background: #dafbe1; color: #1a7f37; }
+  @media (prefers-color-scheme: dark) {
+    .mc-badge-media { background: #3b2313; color: #ffa657; }
+    .mc-badge-photos { background: #2e1f47; color: #d2a8ff; }
+    .mc-badge-security { background: #122d4f; color: #79c0ff; }
+    .mc-badge-tools { background: #123321; color: #7ee787; }
+  }
+  .mc-card-desc {
+    margin: 0 0 1.15rem;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: var(--mc-muted);
+  }
+  .mc-btn {
+    display: inline-block;
+    text-align: center;
+    background: var(--mc-accent);
+    color: #ffffff;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.55rem 0.95rem;
+    border-radius: 8px;
+    transition: background 0.15s ease;
+  }
+  .mc-card:hover .mc-btn {
+    background: var(--mc-accent-hover);
+  }
+  .mc-help {
+    margin-top: 2rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--mc-border);
+    color: var(--mc-muted);
+    font-size: 0.88rem;
+    line-height: 1.6;
+  }
+  .mc-help summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--mc-text);
+  }
+  .mc-help ol {
+    margin: 0.75rem 0 0;
+    padding-left: 1.25rem;
+  }
+  .mc-help li {
+    margin-bottom: 0.35rem;
+  }
+  .mc-footer {
+    margin-top: 1.75rem;
+    color: var(--mc-muted);
+    font-size: 0.82rem;
+    text-align: center;
+  }
+</style>
 
-Welcome to **madcow.fyi**, the central portal for the Madcow private homelab and cloud infrastructure.
-
-Bare-metal hardware hosts all services across two dedicated machines (`personal` and `media`). Docker Compose runs each stack independently, ZFS pools store the data, and NetBird gives private network access.
-
----
-
-> [!NOTE]
-> All services require an active **NetBird** connection or local network access. Only the **5 shared apps** below are exposed through Nginx Proxy Manager (`*.madcow.fyi`). Admin tools stay off the reverse proxy and are reachable only on LAN or via the `Admin` NetBird group.
-
----
-
-## Shared Services (`*.madcow.fyi` via NPM)
-
-<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1.25rem; margin-top: 1.5rem; margin-bottom: 2rem;">
-
-  <!-- Vaultwarden -->
-  <div style="border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.25rem; background: rgba(0, 0, 0, 0.02); display: flex; flex-direction: column; justify-content: space-between;">
-    <div>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-        <h3 style="margin: 0; font-size: 1.2rem;">Vaultwarden</h3>
-        <span style="font-size: 0.75rem; background: #e3f2fd; color: #0d47a1; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Security</span>
+<div class="mc-portal">
+  <div class="mc-header">
+    <h1>Welcome to Madcow</h1>
+    <p class="mc-subtitle">Your hub for movies, photos, passwords, and tools.</p>
+  </div>
+  <div class="mc-notice">
+    <span><strong>Before you open a link:</strong> Make sure you are connected to the <strong>NetBird</strong> VPN app (or on home Wi-Fi). These apps are private and won't load otherwise.</span>
+  </div>
+  <h2 class="mc-section-title">Available Services</h2>
+  <div class="mc-grid">
+    <a class="mc-card" href="https://jellyfin.madcow.fyi" target="_blank" rel="noopener noreferrer">
+      <div>
+        <div class="mc-card-top">
+          <h3 class="mc-card-title">Jellyfin</h3>
+          <span class="mc-badge mc-badge-media">Streaming</span>
+        </div>
+        <p class="mc-card-desc">Watch movies and TV shows on your phone, laptop, or TV.</p>
       </div>
-      <p style="font-size: 0.9rem; color: #586069; margin: 0.5rem 0 1rem 0;">
-        Bitwarden-compatible encrypted password and secrets manager with Web Crypto API protection.
-      </p>
-    </div>
-    <a href="https://vault.madcow.fyi" target="_blank" style="display: inline-block; text-align: center; background: #0366d6; color: #ffffff; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 0.85rem;">
-      Open Vault &rarr;
+      <span class="mc-btn">Open Jellyfin &rarr;</span>
+    </a>
+    <a class="mc-card" href="https://requests.madcow.fyi" target="_blank" rel="noopener noreferrer">
+      <div>
+        <div class="mc-card-top">
+          <h3 class="mc-card-title">Jellyseerr</h3>
+          <span class="mc-badge mc-badge-media">Requests</span>
+        </div>
+        <p class="mc-card-desc">Request a movie or TV show to be added to Jellyfin.</p>
+      </div>
+      <span class="mc-btn">Request a Title &rarr;</span>
+    </a>
+    <a class="mc-card" href="https://photos.madcow.fyi" target="_blank" rel="noopener noreferrer">
+      <div>
+        <div class="mc-card-top">
+          <h3 class="mc-card-title">Immich</h3>
+          <span class="mc-badge mc-badge-photos">Photos</span>
+        </div>
+        <p class="mc-card-desc">Back up, browse, and share your photos and videos.</p>
+      </div>
+      <span class="mc-btn">Open Immich &rarr;</span>
+    </a>
+    <a class="mc-card" href="https://vault.madcow.fyi" target="_blank" rel="noopener noreferrer">
+      <div>
+        <div class="mc-card-top">
+          <h3 class="mc-card-title">Vaultwarden</h3>
+          <span class="mc-badge mc-badge-security">Passwords</span>
+        </div>
+        <p class="mc-card-desc">Store and autofill passwords securely across your devices.</p>
+      </div>
+      <span class="mc-btn">Open Vault &rarr;</span>
+    </a>
+    <a class="mc-card" href="https://pdf.madcow.fyi" target="_blank" rel="noopener noreferrer">
+      <div>
+        <div class="mc-card-top">
+          <h3 class="mc-card-title">Stirling-PDF</h3>
+          <span class="mc-badge mc-badge-tools">Tools</span>
+        </div>
+        <p class="mc-card-desc">Merge, split, compress, convert, and edit PDF files privately.</p>
+      </div>
+      <span class="mc-btn">Open PDF Tools &rarr;</span>
     </a>
   </div>
-
-  <!-- Immich -->
-  <div style="border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.25rem; background: rgba(0, 0, 0, 0.02); display: flex; flex-direction: column; justify-content: space-between;">
-    <div>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-        <h3 style="margin: 0; font-size: 1.2rem;">Immich</h3>
-        <span style="font-size: 0.75rem; background: #f3e5f5; color: #4a148c; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Photos</span>
-      </div>
-      <p style="font-size: 0.9rem; color: #586069; margin: 0.5rem 0 1rem 0;">
-        Photo and video backup server with face recognition and mobile synchronization.
-      </p>
-    </div>
-    <a href="https://photos.madcow.fyi" target="_blank" style="display: inline-block; text-align: center; background: #0366d6; color: #ffffff; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 0.85rem;">
-      Open Immich &rarr;
-    </a>
-  </div>
-
-  <!-- Stirling PDF -->
-  <div style="border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.25rem; background: rgba(0, 0, 0, 0.02); display: flex; flex-direction: column; justify-content: space-between;">
-    <div>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-        <h3 style="margin: 0; font-size: 1.2rem;">Stirling-PDF</h3>
-        <span style="font-size: 0.75rem; background: #e8f5e9; color: #1b5e20; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Utilities</span>
-      </div>
-      <p style="font-size: 0.9rem; color: #586069; margin: 0.5rem 0 1rem 0;">
-        Local PDF tool suite to split, merge, convert, OCR, and edit PDF files.
-      </p>
-    </div>
-    <a href="https://pdf.madcow.fyi" target="_blank" style="display: inline-block; text-align: center; background: #0366d6; color: #ffffff; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 0.85rem;">
-      Open PDF Tools &rarr;
-    </a>
-  </div>
-
-  <!-- Jellyfin -->
-  <div style="border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.25rem; background: rgba(0, 0, 0, 0.02); display: flex; flex-direction: column; justify-content: space-between;">
-    <div>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-        <h3 style="margin: 0; font-size: 1.2rem;">Jellyfin</h3>
-        <span style="font-size: 0.75rem; background: #fff3e0; color: #e65100; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Media</span>
-      </div>
-      <p style="font-size: 0.9rem; color: #586069; margin: 0.5rem 0 1rem 0;">
-        Open-source media server for movie, television, and audio libraries on all devices.
-      </p>
-    </div>
-    <a href="https://jellyfin.madcow.fyi" target="_blank" style="display: inline-block; text-align: center; background: #0366d6; color: #ffffff; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 0.85rem;">
-      Open Jellyfin &rarr;
-    </a>
-  </div>
-
-  <!-- Jellyseerr -->
-  <div style="border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.25rem; background: rgba(0, 0, 0, 0.02); display: flex; flex-direction: column; justify-content: space-between;">
-    <div>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-        <h3 style="margin: 0; font-size: 1.2rem;">Jellyseerr</h3>
-        <span style="font-size: 0.75rem; background: #fff3e0; color: #e65100; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Requests</span>
-      </div>
-      <p style="font-size: 0.9rem; color: #586069; margin: 0.5rem 0 1rem 0;">
-        Media search and automatic request portal connected to Radarr and Sonarr.
-      </p>
-    </div>
-    <a href="https://requests.madcow.fyi" target="_blank" style="display: inline-block; text-align: center; background: #0366d6; color: #ffffff; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 0.85rem;">
-      Request Media &rarr;
-    </a>
-  </div>
-
+  <details class="mc-help">
+    <summary>First time here or link not loading?</summary>
+    <ol>
+      <li>Install the <strong>NetBird</strong> app on your phone or computer and sign in with your invited account.</li>
+      <li>Turn NetBird <strong>On</strong> before opening any service above.</li>
+      <li>If you use mobile apps (Jellyfin, Immich, or Bitwarden), enter the matching <code>https://*.madcow.fyi</code> address as the server URL.</li>
+      <li>Need an invite, password reset, or access? Reach out to Akshat.</li>
+    </ol>
+  </details>
+  <p class="mc-footer">Private access only &middot; madcow.fyi</p>
 </div>
-
----
-
-## Admin-Only Services (Direct IP:Port — Not in NPM)
-
-These services are excluded from Nginx Proxy Manager and blocked from the `Friends and Family` NetBird group. Access them directly over home LAN or the `Admin` NetBird group:
-
-### Personal Machine (`192.168.0.100`)
-
-| Service | Direct Address | Purpose |
-| :--- | :--- | :--- |
-| **Portainer CE** | `https://192.168.0.100:9443` | Unified Docker management for both machines |
-| **Nginx Proxy Manager** | `http://192.168.0.100:81` | Reverse proxy console (5 shared apps only) |
-| **Syncthing** | `http://192.168.0.100:8384` | Continuous file synchronization to ZFS storage |
-| **Samba (`HomeDrive`)** | `smb://192.168.0.100/HomeDrive` | Local network drive |
-
-### Media Machine (`192.168.0.101`)
-
-The media pipeline uses TRaSH Guides atomic hardlinks for instant file organization with zero extra disk space:
-
-| Service | Direct Address | Purpose |
-| :--- | :--- | :--- |
-| **Sonarr** | `http://192.168.0.101:8989` | TV series tracker and file organizer |
-| **Radarr** | `http://192.168.0.101:7878` | Movie collection manager |
-| **Prowlarr** | `http://192.168.0.101:9696` | Central indexer and tracker proxy |
-| **Bazarr** | `http://192.168.0.101:6767` | Automatic subtitle manager |
-| **qBittorrent** | `http://192.168.0.101:8080` | BitTorrent download client |
-| **FlareSolverr** | `http://192.168.0.101:8191` | Cloudflare solver for indexers |
-
----
-
-## Infrastructure Highlights
-
-- **Two-Machine Isolation**: Irreplaceable personal services (`personal/`) and bulk media streaming (`media/`) run on separate hosts, managed together via Portainer Server + Agent.
-- **Hard Access Separation**: Only the 5 shared apps are added to Nginx Proxy Manager; all admin tools stay off the reverse proxy and are reachable only via LAN or the `Admin` NetBird group.
-- **ZFS Dataset Isolation**: Mirrored SSD datasets on the personal host (`fast/appdata`, `fast/photos`, `fast/storage`) replicate offsite via Sanoid and Syncoid, while the media host keeps bulk video (`tank/media`) off backup snapshots.
-- **Zero-Trust Remote Access**: The router keeps all inbound ports closed, and a standalone Raspberry Pi runs NetBird and Pi-hole DNS for remote access.
-
-For full infrastructure documentation, setup instructions, and recovery procedures, see the [Homelab Repository Documentation](https://github.com/akshatkushwaha/home-lab).
