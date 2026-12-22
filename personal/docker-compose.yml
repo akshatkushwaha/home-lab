@@ -1,0 +1,166 @@
+x-common-env: &common-env
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-UTC}
+
+networks:
+  personal_net:
+    driver: bridge
+
+services:
+
+  # --------------------------------------------------
+  # REVERSE PROXY AND CONTAINER MANAGEMENT
+  # --------------------------------------------------
+  # Single Nginx Proxy Manager for both machines (shared apps ONLY):
+  # - Routes vaultwarden, immich-server, and stirling-pdf over personal_net
+  # - Routes jellyfin and jellyseerr over LAN using MEDIA_IP:<port>
+  # - Admin tools stay off NPM (direct IP:port over LAN / Admin NetBird only)
+  nginx-proxy-manager:
+    image: jc21/nginx-proxy-manager:latest
+    container_name: nginx-proxy-manager
+    ports:
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:80:80"     # HTTP
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:81:81"     # Admin Web UI
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:443:443"   # HTTPS and SSL
+    volumes:
+      - ./configs/npm/data:/data
+      - ./configs/npm/letsencrypt:/etc/letsencrypt
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  # Portainer CE Server (manages local personal host + remote media Portainer Agent)
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: portainer
+    ports:
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:8000:8000"
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:9443:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./configs/portainer/data:/data
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  # --------------------------------------------------
+  # SECURITY AND PASSWORDS
+  # --------------------------------------------------
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: vaultwarden
+    environment:
+      DOMAIN: ${VAULTWARDEN_DOMAIN:?Set VAULTWARDEN_DOMAIN in .env}
+      SIGNUPS_ALLOWED: ${VAULTWARDEN_SIGNUPS_ALLOWED:-false}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./configs/vaultwarden/data:/data
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  # --------------------------------------------------
+  # PHOTOS AND BACKUPS (IMMICH)
+  # --------------------------------------------------
+  # ZFS Storage Architecture (Personal Host - SSD Mirror Pool: fast):
+  # 1. Configs and Databases:
+  #    ./configs/<service> maps to fast/appdata (hourly snapshots + offsite replication).
+  # 2. Photos:
+  #    ${PHOTOS_DIR:-~/photos} maps to fast/photos (daily snapshots + offsite replication).
+  # 3. Personal Drive (SMB & Syncthing):
+  #    ${STORAGE_DIR:-~/storage} maps to fast/storage (daily snapshots + offsite replication).
+  # 4. Caches:
+  #    ${CACHE_DIR:-~/cache}/immich-ml maps to fast/cache (excluded from snapshots).
+  # --------------------------------------------------
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:release
+    container_name: immich-server
+    ports:
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:2283:2283"
+    environment:
+      DB_HOSTNAME: immich-database
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${IMMICH_DB_PASSWORD:?Set IMMICH_DB_PASSWORD in .env}
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: immich-redis
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${PHOTOS_DIR:-~/photos}:/usr/src/app/upload
+    depends_on:
+      - immich-database
+      - immich-redis
+      - immich-machine-learning
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:release
+    container_name: immich-machine-learning
+    volumes:
+      - ${CACHE_DIR:-~/cache}/immich-ml:/cache
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  immich-redis:
+    image: redis:7-alpine
+    container_name: immich-redis
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  immich-database:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0
+    container_name: immich-database
+    environment:
+      POSTGRES_PASSWORD: ${IMMICH_DB_PASSWORD:?Set IMMICH_DB_PASSWORD in .env}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - ./configs/immich/postgres:/var/lib/postgresql/data
+    shm_size: 128mb
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  # --------------------------------------------------
+  # UTILITIES (PDF)
+  # --------------------------------------------------
+  stirling-pdf:
+    image: stirlingtools/stirling-pdf:latest
+    container_name: stirling-pdf
+    environment:
+      - DOCKER_ENABLE_SECURITY=${STIRLING_ENABLE_SECURITY:-false}
+      - TZ=${TZ:-UTC}
+    ports:
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:8085:8080"
+    volumes:
+      - ./configs/stirling-pdf/trainingData:/usr/share/tessdata
+      - ./configs/stirling-pdf/extraConfigs:/configs
+    networks:
+      - personal_net
+    restart: unless-stopped
+
+  # --------------------------------------------------
+  # FILE SYNC AND STORAGE (SYNCTHING)
+  # --------------------------------------------------
+  syncthing:
+    image: lscr.io/linuxserver/syncthing:latest
+    container_name: syncthing
+    hostname: personal-syncthing
+    environment:
+      <<: *common-env
+    volumes:
+      - ./configs/syncthing/config:/config
+      - ${STORAGE_DIR:-~/storage}:/storage
+    ports:
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:8384:8384"       # Web UI
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:22000:22000/tcp" # TCP listen port
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:22000:22000/udp" # UDP listen port
+      - "${PERSONAL_IP:?Set PERSONAL_IP in .env}:21027:21027/udp" # Discovery port
+    networks:
+      - personal_net
+    restart: unless-stopped

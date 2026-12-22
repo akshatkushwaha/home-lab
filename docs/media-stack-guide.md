@@ -1,6 +1,6 @@
 # Complete Media Stack Guide (*arr, Jellyfin, qBittorrent)
 
-This guide explains the architecture, setup, hardlink optimization (TRaSH Guides), and hardware acceleration for the media stack in `docker-compose.yml`.
+This guide explains the architecture, setup, hardlink optimization (TRaSH Guides), and hardware acceleration for the media stack in `media/docker-compose.yml` running on the dedicated media machine (`MEDIA_IP=192.168.0.101`).
 
 ---
 
@@ -24,7 +24,7 @@ Docker treats `/downloads` and `/movies` as two separate virtual filesystems, ev
 
 ### Solution: Shared `/data` Mount
 
-In `docker-compose.yml`, the download and automation containers (`qBittorrent`, `Sonarr`, `Radarr`, and `Bazarr`) share one root mount:
+In `media/docker-compose.yml`, the download and automation containers (`qBittorrent`, `Sonarr`, `Radarr`, and `Bazarr`) share one root mount:
 
 ```yaml
 volumes:
@@ -48,7 +48,7 @@ When Radarr or Sonarr imports a finished torrent, the Linux kernel makes an atom
 
 ### Check That Hardlinks Work
 
-1. Run this command in the host terminal:
+1. Run this command in the media host terminal:
 
 ```bash
 ls -l -i ~/media/movies/SomeMovie/SomeMovie.mkv ~/media/downloads/SomeMovie.mkv
@@ -60,17 +60,20 @@ ls -l -i ~/media/movies/SomeMovie/SomeMovie.mkv ~/media/downloads/SomeMovie.mkv
 
 ## Step-by-Step Service Setup
 
-### 1. qBittorrent (`http://<private-ip>:8080`)
+All commands below run on the **media machine** inside `~/home-lab/media`. All containers share the `media_net` Docker network so they talk to each other by container name.
+
+### 1. qBittorrent (`http://<media-ip>:8080`)
 
 Recent `linuxserver/qbittorrent` images make a random temporary password when the container starts for the first time.
 
 1. Run this command to get the temporary password from the logs:
 
    ```bash
+   cd ~/home-lab/media
    docker compose logs qbittorrent | grep -i "temporary password"
    ```
 
-2. Open `http://<private-ip>:8080` and log in with username `admin` and the temporary password.
+2. Open `http://<media-ip>:8080` and log in with username `admin` and the temporary password.
 3. Go to **Tools** -> **Options** -> **Web UI** and change your password.
 4. Go to **Tools** -> **Options** -> **Downloads** and set these paths:
    * **Default Save Path**: `/data/downloads`
@@ -83,16 +86,16 @@ Recent `linuxserver/qbittorrent` images make a random temporary password when th
 
 ---
 
-### 2. FlareSolverr (`http://<private-ip>:8191` or `http://flaresolverr:8191`)
+### 2. FlareSolverr (`http://<media-ip>:8191` or `http://flaresolverr:8191`)
 
 FlareSolverr acts as a proxy for Prowlarr to solve Cloudflare and DDoS-Guard anti-bot checks on public torrent trackers.
 
-* The host exposes port `8191:8191` on `PRIVATE_IP` so you can open `http://<private-ip>:8191` to check its status.
-* Prowlarr connects directly to FlareSolverr over the internal `private_net` Docker network at `http://flaresolverr:8191`.
+* The host exposes port `8191:8191` on `MEDIA_IP` so you can open `http://<media-ip>:8191` to check its status.
+* Prowlarr connects directly to FlareSolverr over the internal `media_net` Docker network at `http://flaresolverr:8191`.
 
 ---
 
-### 3. Prowlarr (`http://<private-ip>:9696`)
+### 3. Prowlarr (`http://<media-ip>:9696`)
 
 Prowlarr manages all torrent and Usenet indexers from one place.
 
@@ -139,7 +142,7 @@ Do these steps in both Sonarr and Radarr:
 
 ---
 
-### 5. Bazarr (`http://<private-ip>:6767`)
+### 5. Bazarr (`http://<media-ip>:6767`)
 
 Bazarr manages subtitles for movies and TV shows.
 
@@ -155,7 +158,7 @@ Bazarr manages subtitles for movies and TV shows.
 
 ---
 
-### 6. Jellyfin (`http://<shared-ip>:8096`)
+### 6. Jellyfin (`http://<media-ip>:8096`)
 
 #### Add Media Libraries
 
@@ -164,23 +167,23 @@ Bazarr manages subtitles for movies and TV shows.
 3. Add a **Shows** library and select `/data/tv` as the folder.
 
 > [!NOTE]
-> The `docker-compose.yml` file mounts `/data/movies` and `/data/tv` as read-only (`:ro`) so Jellyfin cannot change your media files. Save library metadata and images inside the Jellyfin config directory instead of the media folders.
+> `media/docker-compose.yml` mounts `/data/movies` and `/data/tv` as read-only (`:ro`) so Jellyfin cannot change your media files. Save library metadata and images inside the Jellyfin config directory instead of the media folders.
 
 #### Isolate the Transcode Cache
 
 1. Go to **Dashboard** -> **Playback** -> **Transcoding**.
 2. Set **Transcode path** to `/cache`.
-   * Jellyfin writes temporary transcode files to `~/cache/jellyfin` (`fast/cache`) instead of your `fast/appdata` backup snapshots.
+   * Jellyfin writes temporary transcode files to `~/cache/jellyfin` (`fast/cache`) instead of your `fast/appdata` snapshots.
 3. Turn on **Throttle Transcodes** so Jellyfin pauses ahead of playback and keeps cache size small.
 
 > [!NOTE]
-> On hosts with 32 GB or more RAM, you can replace the `/cache` volume with `tmpfs` in `docker-compose.yml`. On 16 GB hosts, keep `/cache` on the `fast/cache` SSD dataset so Immich ML and ZFS ARC keep enough free memory.
+> On hosts with 32 GB or more RAM, you can replace the `/cache` volume with `tmpfs` in `media/docker-compose.yml`.
 
 #### Set Up Hardware Acceleration (GPU Transcode)
 
-If your server has an Intel CPU with QuickSync or an AMD/NVIDIA GPU, do these steps:
+If your media host has an Intel CPU with QuickSync or an AMD/NVIDIA GPU, do these steps:
 
-1. In `docker-compose.yml`, remove the comment markers from the `devices` block under `jellyfin`:
+1. In `media/docker-compose.yml`, remove the comment markers from the `devices` block under `jellyfin`:
 
    ```yaml
    devices:
@@ -190,6 +193,7 @@ If your server has an Intel CPU with QuickSync or an AMD/NVIDIA GPU, do these st
 2. Run this command to restart Jellyfin:
 
    ```bash
+   cd ~/home-lab/media
    docker compose up -d jellyfin
    ```
 
@@ -199,7 +203,7 @@ If your server has an Intel CPU with QuickSync or an AMD/NVIDIA GPU, do these st
 
 ---
 
-### 7. Jellyseerr (`http://<shared-ip>:5055`)
+### 7. Jellyseerr (`http://<media-ip>:5055`)
 
 Jellyseerr gives users a media request interface for movies and TV shows.
 
@@ -209,3 +213,17 @@ Jellyseerr gives users a media request interface for movies and TV shows.
 4. Connect Sonarr with server `http://sonarr:8989`, your Sonarr API key, and root folder `/data/tv`.
 
 Users can now search for movies or TV shows in Jellyseerr and click **Request** to start automatic download and import.
+
+---
+
+### 8. Reverse Proxy via the Personal Machine's NPM
+
+Because the single Nginx Proxy Manager lives on the **personal** machine (`PERSONAL_IP=192.168.0.100`) and exposes **only shared apps**, add proxy hosts only for **Jellyfin** and **Jellyseerr**:
+
+| Domain | Forward Hostname / IP | Forward Port |
+| :--- | :--- | :--- |
+| `jellyfin.madcow.fyi` | `192.168.0.101` | `8096` |
+| `requests.madcow.fyi` | `192.168.0.101` | `5055` |
+
+> [!NOTE]
+> Admin services (`Sonarr`, `Radarr`, `Prowlarr`, `Bazarr`, `qBittorrent`, and `FlareSolverr`) are intentionally **not** added to NPM. Access them directly by IP:port (for example, `http://192.168.0.101:8989`) on your home LAN or through the `Admin` NetBird group.

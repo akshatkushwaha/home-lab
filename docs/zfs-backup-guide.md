@@ -1,56 +1,67 @@
 # ZFS Snapshot and Backup Guide
 
-This guide explains the two-pool ZFS storage architecture, automatic snapshot schedule, remote replication, and disaster recovery procedures for this homelab.
+This guide explains the per-machine ZFS storage architecture, automatic snapshot schedule, remote replication, and disaster recovery procedures for the split `personal` and `media` homelab hosts.
 
 ---
 
 ## Storage Architecture
 
-The storage model puts critical application state, personal photos, documents, and disposable caches on a mirrored SSD pool (`fast`). Bulk video files reside on a separate single HDD pool (`tank`) with no mirror:
+### Personal Machine (`PERSONAL_IP=192.168.0.100`)
 
-```
+All irreplaceable data lives on a mirrored SSD pool (`fast`) and replicates offsite:
+
+```text
 ZFS SSD Mirror Pool: fast (2x SSD mirror)
 │
-├── fast/appdata (Mounted to ./configs inside ~/home-lab)
-│   ├── Size: ~10 GB - 40 GB
-│   ├── Contents: SQLite databases, Immich Postgres data, container configs, SSL certs
+├── fast/appdata (Mounted to ~/home-lab/personal/configs)
+│   ├── Contents: NPM data & SSL certs, Portainer DB, Vaultwarden, Immich Postgres, Syncthing, Stirling-PDF
 │   ├── Tuning: compression=lz4, atime=off, xattr=sa
 │   ├── Snapshot Policy: Hourly (keep 48), Daily (keep 30), Monthly (keep 12)
 │   └── Backup: Replicated offsite via zfs send / Syncoid
 │
 ├── fast/photos (Mounted to ~/photos)
-│   ├── Size: ~140 GB+ (Immich photo and video libraries)
-│   ├── Contents: Irreplaceable family photos and videos
+│   ├── Contents: Irreplaceable Immich photo and video libraries
 │   ├── Tuning: compression=lz4, atime=off
 │   ├── Snapshot Policy: Daily (keep 30), Monthly (keep 12), Yearly (keep 2)
 │   └── Backup: Replicated offsite via Syncoid (CRITICAL BACKUP)
 │
 ├── fast/storage (Mounted to ~/storage)
-│   ├── Size: ~1 GB+ (personal cloud documents)
 │   ├── Contents: Native SMB Share & Syncthing Offline Drive
 │   ├── Tuning: compression=lz4, atime=off
 │   ├── Snapshot Policy: Daily (keep 30), Monthly (keep 12), Yearly (keep 2)
 │   └── Backup: Replicated offsite via Syncoid (CRITICAL BACKUP)
 │
 └── fast/cache (Mounted to ~/cache)
-    ├── Size: ~10 GB - 30 GB
-    ├── Subdirectories:
-    │   ├── jellyfin/  (Transcode chunks)
-    │   └── immich-ml/ (Downloaded machine learning model weights)
+    ├── Contents: immich-ml/ (Downloaded machine learning model weights)
+    ├── Tuning: compression=lz4, atime=off
+    └── Backup: EXCLUDED from snapshots and remote replication (disposable cache)
+```
+
+### Media Machine (`MEDIA_IP=192.168.0.101`)
+
+App configs and transcode cache sit on SSD (`fast`), while bulk movies and TV shows sit on a single unmirrored HDD (`tank`):
+
+```text
+ZFS SSD Pool: fast (1x SSD or optional 2x mirror)
+│
+├── fast/appdata (Mounted to ~/home-lab/media/configs)
+│   ├── Contents: Sonarr, Radarr, Bazarr, Prowlarr, qBittorrent, Jellyfin, Jellyseerr configs
+│   ├── Tuning: compression=lz4, atime=off, xattr=sa
+│   ├── Snapshot Policy: Daily (keep 14), Monthly (keep 6)
+│   └── Backup: Local snapshots (optional offsite replication to backup host)
+│
+└── fast/cache (Mounted to ~/cache)
+    ├── Contents: jellyfin/ (Transcode chunks)
     ├── Tuning: compression=lz4, atime=off
     └── Backup: EXCLUDED from snapshots and remote replication (disposable cache)
 
 ZFS HDD Pool: tank (1x HDD, unmirrored)
 │
 └── tank/media (Mounted to ~/media)
-    ├── Size: Multiple Terabytes
-    ├── Subdirectories:
-    │   ├── downloads/ (Torrent download staging)
-    │   ├── movies/    (Curated movie files)
-    │   └── tv/        (Curated TV show files)
+    ├── Subdirectories: downloads/, movies/, tv/
     ├── Tuning: compression=lz4, recordsize=1M
-    ├── Snapshot Policy: None (or optional short local retention)
-    └── Backup: EXCLUDED from remote replication (Sonarr and Radarr DBs on fast/appdata automate recovery)
+    ├── Snapshot Policy: None
+    └── Backup: EXCLUDED from remote replication (Sonarr and Radarr DBs automate recovery)
 ```
 
 ---
@@ -58,70 +69,80 @@ ZFS HDD Pool: tank (1x HDD, unmirrored)
 ## Step 1: Make the ZFS Pools and Datasets
 
 > [!WARNING]
-> Clone the `~/home-lab` git repository before you make the dataset mountpoints. If the mountpoint directories exist first, `git clone` fails.
+> Clone the `~/home-lab` git repository **before** you make dataset mountpoints. If the mountpoint directories exist first, `git clone` fails.
 
-1. Run these commands on the Ubuntu host to set up both pools, the ARC cap, datasets, and folders:
+### A. Personal Machine (`192.168.0.100`)
 
 ```bash
-# 1. Install ZFS utilities if not installed
+# 1. Install ZFS utilities
 sudo apt update && sudo apt install -y zfsutils-linux
 
 # 2. List physical drives by ID (avoid /dev/sdX)
 ls -l /dev/disk/by-id/
 
-# 3. Make the mirrored SSD pool named 'fast'
+# 3. Create mirrored SSD pool 'fast'
 sudo zpool create -o ashift=12 -O compression=lz4 fast mirror \
     /dev/disk/by-id/<ssd-1-id> \
     /dev/disk/by-id/<ssd-2-id>
 
-# 4. Make the single-HDD pool named 'tank' for bulk media
-sudo zpool create -o ashift=12 -O compression=lz4 tank /dev/disk/by-id/<hdd-1-id>
-
-# 5. Cap ZFS ARC at 4 GB on a 16 GB RAM host so Immich ML keeps free memory
+# 4. Cap ZFS ARC at 4 GB on a 16 GB RAM host so Immich ML keeps free memory
 echo "options zfs zfs_arc_max=4294967296" | sudo tee /etc/modprobe.d/zfs.conf
 sudo update-initramfs -u
 
-# 6. Clone this repository into your home directory
+# 5. Clone the repository
 git clone <your-repo-url> ~/home-lab
 
-# 7. Make the SSD datasets (appdata, photos, storage, and cache)
-sudo zfs create -o compression=lz4 -o atime=off -o xattr=sa -o mountpoint=/home/$USER/home-lab/configs fast/appdata
+# 6. Create datasets
+sudo zfs create -o compression=lz4 -o atime=off -o xattr=sa -o mountpoint=/home/$USER/home-lab/personal/configs fast/appdata
 sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/photos fast/photos
 sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/storage fast/storage
 sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/cache fast/cache
 
-# 8. Make the bulk media dataset on HDD (1M recordsize for video streams)
+# 7. Create cache subdirectory and set ownership
+mkdir -p /home/$USER/cache/immich-ml
+sudo chown -R $USER:$USER /home/$USER/home-lab/personal/configs /home/$USER/photos /home/$USER/storage /home/$USER/cache
+```
+
+### B. Media Machine (`192.168.0.101`)
+
+```bash
+# 1. Install ZFS utilities
+sudo apt update && sudo apt install -y zfsutils-linux
+
+# 2. List physical drives by ID
+ls -l /dev/disk/by-id/
+
+# 3. Create SSD pool 'fast' and single-HDD pool 'tank'
+sudo zpool create -o ashift=12 -O compression=lz4 fast /dev/disk/by-id/<media-ssd-id>
+sudo zpool create -o ashift=12 -O compression=lz4 tank /dev/disk/by-id/<media-hdd-id>
+
+# 4. Clone the repository
+git clone <your-repo-url> ~/home-lab
+
+# 5. Create datasets
+sudo zfs create -o compression=lz4 -o atime=off -o xattr=sa -o mountpoint=/home/$USER/home-lab/media/configs fast/appdata
+sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/cache fast/cache
 sudo zfs create -o compression=lz4 -o recordsize=1M -o mountpoint=/home/$USER/media tank/media
 
-# 9. Make subdirectories for cache and media
-mkdir -p /home/$USER/cache/{jellyfin,immich-ml}
-mkdir -p /home/$USER/media/{downloads,movies,tv}
-
-# 10. Give ownership of all datasets to your user
-sudo chown -R $USER:$USER /home/$USER/home-lab/configs /home/$USER/photos /home/$USER/storage /home/$USER/cache /home/$USER/media
+# 6. Create subdirectories and set ownership
+mkdir -p /home/$USER/cache/jellyfin /home/$USER/media/{downloads,movies,tv}
+sudo chown -R $USER:$USER /home/$USER/home-lab/media/configs /home/$USER/cache /home/$USER/media
 ```
 
 > [!NOTE]
-> Keep `fast` below 80% used capacity so ZFS copy-on-write stays fast. Also keep `downloads`, `movies`, and `tv` inside `tank/media` so atomic hardlinks work.
+> Keep `fast` below 80% used capacity on both machines so ZFS copy-on-write stays fast. Keep `downloads`, `movies`, and `tv` inside `tank/media` so atomic hardlinks work.
 
 ---
 
 ## Step 2: Set Up Automatic Snapshots (Sanoid)
 
-[Sanoid](https://github.com/jimsalterjrs/sanoid) makes, rotates, and prunes ZFS snapshots based on retention rules.
-
-### Install Sanoid
-
-1. Run these commands to install Sanoid:
+Install Sanoid on both machines:
 
 ```bash
-sudo apt update
-sudo apt install -y sanoid
+sudo apt update && sudo apt install -y sanoid
 ```
 
-### Edit `/etc/sanoid/sanoid.conf`
-
-2. Put this configuration into `/etc/sanoid/sanoid.conf`:
+### Personal Machine `/etc/sanoid/sanoid.conf`
 
 ```ini
 [fast/appdata]
@@ -139,14 +160,6 @@ sudo apt install -y sanoid
 [fast/cache]
     use_template = ignore
     recursive = yes
-
-[tank/media]
-    use_template = ignore
-    recursive = yes
-
-#############################
-# TEMPLATES
-#############################
 
 [template_production]
     frequently = 0
@@ -171,74 +184,78 @@ sudo apt install -y sanoid
     autoprune = no
 ```
 
-3. Start the systemd timer for Sanoid:
+### Media Machine `/etc/sanoid/sanoid.conf`
+
+```ini
+[fast/appdata]
+    use_template = media_appdata
+    recursive = yes
+
+[fast/cache]
+    use_template = ignore
+    recursive = yes
+
+[tank/media]
+    use_template = ignore
+    recursive = yes
+
+[template_media_appdata]
+    frequently = 0
+    hourly = 0
+    daily = 14
+    monthly = 6
+    yearly = 0
+    autosnap = yes
+    autoprune = yes
+
+[template_ignore]
+    autosnap = no
+    autoprune = no
+```
+
+Enable the timer on both machines:
 
 ```bash
 sudo systemctl enable --now sanoid.timer
-```
-
-4. Run these commands to check that Sanoid made snapshots:
-
-```bash
 sudo zfs list -t snapshot -r fast/appdata
-sudo zfs list -t snapshot -r fast/photos
-sudo zfs list -t snapshot -r fast/storage
 ```
 
 ---
 
-## Step 3: Set Up Remote Offsite Replication (Syncoid)
+## Step 3: Remote Offsite Replication (Syncoid - Personal Machine)
 
-Syncoid sends ZFS snapshots over SSH to a remote machine (a NAS, a second PC, or a cloud VPS) with `zfs send | zfs recv`.
+Syncoid sends ZFS snapshots over SSH to a remote machine (a NAS, a second PC, or a cloud VPS).
 
 > [!NOTE]
-> A ZFS mirror protects against one drive failure, not theft, fire, or accidental removal. If you do not run a remote ZFS host, back up `~/home-lab/configs`, `~/photos`, and `~/storage` with an encrypted cloud tool such as `restic` or `rclone`.
+> A ZFS mirror protects against one drive failure, not theft, fire, or accidental removal. If you do not run a remote ZFS host, back up `~/home-lab/personal/configs`, `~/photos`, and `~/storage` with an encrypted cloud tool such as `restic` or `rclone`.
 
-### Set Up SSH Access
-
-1. Make an SSH key on your server and copy it to the remote backup host:
+1. Generate an SSH key on the personal machine and copy it to your backup host:
    ```bash
    ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
    ssh-copy-id backupuser@remote-nas.lan
    ```
-2. Make sure `backupuser` has ZFS permissions (`zfs allow`) or root access on the target pool.
-
-### Set Up the Nightly Replication Script
-
-1. Put this script into `/usr/local/bin/backup-homelab.sh`:
+2. Create `/usr/local/bin/backup-personal.sh`:
 
 ```bash
 #!/bin/bash
 set -e
 
-# 1. Take fresh snapshots
 sanoid --take-snapshots
 
-# 2. Replicate appdata (configs and databases)
-syncoid --no-privilege-elevation \
-        -r fast/appdata \
-        backupuser@remote-nas.lan:backup-tank/homelab-configs
+syncoid --no-privilege-elevation -r fast/appdata backupuser@remote-nas.lan:backup-tank/personal-configs
+syncoid --no-privilege-elevation -r fast/photos  backupuser@remote-nas.lan:backup-tank/personal-photos
+syncoid --no-privilege-elevation -r fast/storage backupuser@remote-nas.lan:backup-tank/personal-storage
 
-# 3. Replicate photos (Immich library)
-syncoid --no-privilege-elevation \
-        -r fast/photos \
-        backupuser@remote-nas.lan:backup-tank/homelab-photos
-
-# 4. Replicate personal storage (SMB files and Syncthing documents)
-syncoid --no-privilege-elevation \
-        -r fast/storage \
-        backupuser@remote-nas.lan:backup-tank/homelab-storage
-
-echo "Homelab backup completed on $(date)"
+echo "Personal homelab backup completed on $(date)"
 ```
 
-2. Make the script executable and add a nightly cron job at 3:00 AM:
+3. Make it executable and schedule nightly at 3:00 AM (`sudo crontab -e`):
+   ```bash
+   sudo chmod +x /usr/local/bin/backup-personal.sh
+   # 0 3 * * * /usr/local/bin/backup-personal.sh >> /var/log/homelab-backup.log 2>&1
+   ```
 
-```bash
-sudo chmod +x /usr/local/bin/backup-homelab.sh
-# Run nightly at 3:00 AM (sudo crontab -e):
-# 0 3 * * * /usr/local/bin/backup-homelab.sh >> /var/log/homelab-backup.log 2>&1
-```
+*(Optional)* You can also replicate the media host's tiny `fast/appdata` dataset to `backup-tank/media-configs` on your backup host or personal machine.
 
 ---
 
@@ -246,40 +263,29 @@ sudo chmod +x /usr/local/bin/backup-homelab.sh
 
 ### Scenario A: Restore One Corrupted Service or Database
 
-Use this procedure when an update or accidental removal corrupts a service (for example, Radarr or Vaultwarden).
-
 > [!CAUTION]
-> Remove active journal files (`-wal` and `-shm`) before you restore a `.db` file. Containers such as Radarr and Sonarr write to `radarr.db-wal` and `radarr.db-shm`. If you keep those files, newer WAL logs replay on top of old data and cause database corruption.
+> Remove active journal files (`-wal` and `-shm`) before restoring a `.db` file so newer WAL logs do not corrupt the restored database.
 
-1. Run these commands to stop the container, restore the database from a snapshot, and restart the container:
+Example on the **media** machine (Radarr):
 
 ```bash
-# 1. Stop the affected container
-cd ~/home-lab
+cd ~/home-lab/media
 docker compose stop radarr
 
-# 2. Go to the hidden ZFS snapshot directory inside configs
 cd configs/.zfs/snapshot/
-
-# 3. List available snapshots
 ls -la
 
-# 4. Remove active WAL and SHM files, then copy the database from a snapshot
-rm -f ~/home-lab/configs/radarr/radarr.db*
-# Replace <snapshot_name> with the snapshot folder name from step 3:
-cp -a <snapshot_name>/radarr/radarr.db* ~/home-lab/configs/radarr/
+rm -f ~/home-lab/media/configs/radarr/radarr.db*
+cp -a <snapshot_name>/radarr/radarr.db* ~/home-lab/media/configs/radarr/
 
-# 5. Start the container again
 docker compose start radarr
 ```
 
 ---
 
-### Scenario B: Media HDD Failure (`tank/media`)
+### Scenario B: Media HDD Failure (`tank/media` on Media Machine)
 
-Use this procedure when the single unmirrored media HDD fails:
-
-1. Replace the failed HDD and make a new `tank` pool and `tank/media` dataset:
+1. Replace the failed HDD and recreate `tank/media`:
 
    ```bash
    sudo zpool create -f -o ashift=12 -O compression=lz4 tank /dev/disk/by-id/<new-hdd-id>
@@ -288,14 +294,18 @@ Use this procedure when the single unmirrored media HDD fails:
    sudo chown -R $USER:$USER /home/$USER/media
    ```
 
-2. Restart the media containers (`docker compose up -d qbittorrent sonarr radarr bazarr jellyfin`).
-3. In **Radarr** and **Sonarr**, open **Wanted** -> **Missing** and search so both apps download your library again.
+2. Restart the media containers:
+
+   ```bash
+   cd ~/home-lab/media
+   docker compose up -d qbittorrent sonarr radarr bazarr jellyfin
+   ```
+
+3. In **Radarr** and **Sonarr**, open **Wanted** -> **Missing** and trigger a search to re-download your library.
 
 ---
 
-### Scenario C: Full Disaster Recovery (Total Hardware Loss)
-
-Run these steps on a replacement server:
+### Scenario C: Total Hardware Loss (Personal Machine)
 
 1. Install ZFS utilities, Samba, and Docker:
 
@@ -305,44 +315,40 @@ Run these steps on a replacement server:
    sudo usermod -aG docker $USER
    ```
 
-2. Clone the git repository into your home directory first:
+2. Clone the git repository first:
 
    ```bash
    git clone <repo-url> ~/home-lab
    ```
 
-3. Restore all critical ZFS datasets from your remote backup server into `fast`:
+3. Restore critical ZFS datasets from your remote backup host into `fast`:
 
    ```bash
-   # Get the latest snapshot names
-   LATEST_CONFIGS=$(ssh backupuser@remote-nas.lan "zfs list -t snapshot -o name -s creation -r backup-tank/homelab-configs | tail -n 1")
-   LATEST_PHOTOS=$(ssh backupuser@remote-nas.lan "zfs list -t snapshot -o name -s creation -r backup-tank/homelab-photos | tail -n 1")
-   LATEST_STORAGE=$(ssh backupuser@remote-nas.lan "zfs list -t snapshot -o name -s creation -r backup-tank/homelab-storage | tail -n 1")
+   LATEST_CONFIGS=$(ssh backupuser@remote-nas.lan "zfs list -t snapshot -o name -s creation -r backup-tank/personal-configs | tail -n 1")
+   LATEST_PHOTOS=$(ssh backupuser@remote-nas.lan "zfs list -t snapshot -o name -s creation -r backup-tank/personal-photos | tail -n 1")
+   LATEST_STORAGE=$(ssh backupuser@remote-nas.lan "zfs list -t snapshot -o name -s creation -r backup-tank/personal-storage | tail -n 1")
 
-   # Receive snapshots into the local SSD pool
    ssh backupuser@remote-nas.lan "zfs send -R ${LATEST_CONFIGS}" | sudo zfs receive fast/appdata
    ssh backupuser@remote-nas.lan "zfs send -R ${LATEST_PHOTOS}" | sudo zfs receive fast/photos
    ssh backupuser@remote-nas.lan "zfs send -R ${LATEST_STORAGE}" | sudo zfs receive fast/storage
    ```
 
-4. Make the disposable `fast/cache` and `tank/media` datasets, then set mountpoints and ownership:
+4. Set mountpoints, create the disposable `fast/cache` dataset, and fix ownership:
 
    ```bash
-   sudo zfs set mountpoint=/home/$USER/home-lab/configs fast/appdata
+   sudo zfs set mountpoint=/home/$USER/home-lab/personal/configs fast/appdata
    sudo zfs set mountpoint=/home/$USER/photos fast/photos
    sudo zfs set mountpoint=/home/$USER/storage fast/storage
    sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/cache fast/cache
-   sudo zfs create -o compression=lz4 -o recordsize=1M -o mountpoint=/home/$USER/media tank/media
-   mkdir -p /home/$USER/cache/{jellyfin,immich-ml} /home/$USER/media/{downloads,movies,tv}
-   sudo chown -R $USER:$USER /home/$USER/home-lab/configs /home/$USER/photos /home/$USER/storage /home/$USER/cache /home/$USER/media
+   mkdir -p /home/$USER/cache/immich-ml
+   sudo chown -R $USER:$USER /home/$USER/home-lab/personal/configs /home/$USER/photos /home/$USER/storage /home/$USER/cache
    ```
 
-5. Restore or recreate your `.env` file, then start the stack:
+5. Restore `~/home-lab/personal/.env` (or copy from `example.env`), reconfigure `/etc/samba/smb.conf`, and start the stack:
 
    ```bash
-   cd ~/home-lab
-   # Restore your .env file or copy it from example.env
+   cd ~/home-lab/personal
    docker compose up -d
    ```
 
-All containers start with their previous state, configs, photos, documents, and databases intact.
+Your personal data, Vaultwarden vault, Immich photos, NPM certificates, and Portainer setup return intact. Because the media machine is separate, movies and TV streaming stay completely unaffected during recovery.

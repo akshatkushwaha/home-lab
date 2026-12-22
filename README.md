@@ -1,6 +1,31 @@
 # Automated Homelab and Media Server
 
-This repository holds a homelab setup that runs on Docker Compose and native Linux services. The design uses ZFS snapshots, atomic hardlinks (TRaSH Guides), and two LAN IP addresses to isolate private services from shared services. It also includes a Samba network drive, Syncthing file sync, and an isolated DNS and VPN node.
+This repository holds a two-machine homelab setup built with Docker Compose and native Linux services. Infrastructure is split into two independent stacks so irreplaceable personal data and bulk media live on separate hosts:
+
+- **`personal/` (`PERSONAL_IP=192.168.0.100`)**: Photos (Immich), password vault (Vaultwarden), personal drive (Samba & Syncthing), PDF tools (Stirling-PDF), the single **Nginx Proxy Manager** for both machines, and **Portainer CE Server**.
+- **`media/` (`MEDIA_IP=192.168.0.101`)**: Movies and TV shows only (Jellyfin, Jellyseerr, Radarr, Sonarr, Bazarr, Prowlarr, qBittorrent, FlareSolverr) plus **Portainer Agent** managed from the personal server.
+
+Both machines use ZFS snapshots, TRaSH Guides atomic hardlinks on the media host, and a standalone Raspberry Pi running Pi-hole and NetBird Cloud.
+
+---
+
+## Repository Structure
+
+```text
+home-lab/
+├── personal/
+│   ├── docker-compose.yml   # Personal stack + single NPM + Portainer Server
+│   └── example.env          # Environment template for the personal machine
+├── media/
+│   ├── docker-compose.yml   # Media stack + Portainer Agent
+│   └── example.env          # Environment template for the media machine
+├── docs/
+│   ├── media-stack-guide.md
+│   ├── pihole-netbird-guide.md
+│   └── zfs-backup-guide.md
+├── index.md                 # Portal landing page (madcow.fyi)
+└── README.md
+```
 
 ---
 
@@ -15,182 +40,186 @@ flowchart TD
         NetBirdNet["NetBird Mesh Network (Cloud)"]
     end
 
-    subgraph Hardware_Pi ["Standalone Hardware (Raspberry Pi)"]
-        PiHole["Pi-hole (Ad-Block DNS)"]
+    subgraph Hardware_Pi ["Standalone Hardware (Raspberry Pi - 192.168.0.50)"]
+        PiHole["Pi-hole (Ad-Block and Local DNS)"]
         PiNetBird["NetBird Routing Peer (LAN Bridge)"]
     end
 
-    subgraph HomeServer ["Main Home Server (Ubuntu Docker Host, Two LAN IPs)"]
-        subgraph Private_IP ["Private IP (192.168.0.100 / private_net)"]
-            NPM_Priv["NPM Private (:80, :443, :81)"]
-            NPM_Shared_UI["NPM Shared Admin (:8181)"]
-            Portainer["Portainer CE (:8000, :9443)"]
-            SMB["Native Samba Server (:445)"]
-            PrivCore["Stirling-PDF and Syncthing"]
-            ArrStack["Radarr, Sonarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent"]
-        end
-
-        subgraph Shared_IP ["Shared IP (192.168.0.101 / shared_net)"]
-            NPM_Shared["NPM Shared (:80, :443)"]
-            Vault["Vaultwarden"]
-            Immich["Immich (Server, ML, PGVector)"]
-            Jellyfin["Jellyfin (:8096)"]
-            Jellyseerr["Jellyseerr (:5055)"]
-        end
+    subgraph PersonalServer ["Personal Machine (192.168.0.100 / personal_net)"]
+        NPM["Nginx Proxy Manager (:80, :443, :81)\nSingle Proxy for Both Machines"]
+        Portainer["Portainer CE Server (:8000, :9443)"]
+        Vault["Vaultwarden"]
+        Immich["Immich (Server :2283, ML, Redis, PGVector)"]
+        Stirling["Stirling-PDF (:8085)"]
+        Syncthing["Syncthing (:8384)"]
+        SMB["Native Samba Server (:445)"]
     end
 
-    subgraph Storage_SSD ["ZFS SSD Mirror Pool (fast)"]
-        DS_Appdata["fast/appdata (./configs)\nDatabases and Configs\nHourly Snapshots\nOffsite Replication"]
-        DS_Photos["fast/photos (~/photos)\nImmich Photos and Videos\nDaily Snapshots\nOffsite Replication"]
-        DS_Storage["fast/storage (~/storage)\nSMB and Syncthing Drive\nDaily Snapshots\nOffsite Replication"]
-        DS_Cache["fast/cache (~/cache)\nJellyfin and Immich ML Cache\nNo Backup Snapshots"]
+    subgraph MediaServer ["Media Machine (192.168.0.101 / media_net)"]
+        PortainerAgent["Portainer Agent (:9001)"]
+        Jellyfin["Jellyfin (:8096)"]
+        Jellyseerr["Jellyseerr (:5055)"]
+        ArrStack["Radarr, Sonarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent"]
     end
 
-    subgraph Storage_HDD ["ZFS HDD Pool (tank, Unmirrored)"]
-        DS_Media["tank/media (~/media)\nMovies, TV, Downloads\nNo Backup Snapshots"]
+    subgraph PersonalStorage ["Personal ZFS SSD Mirror (fast)"]
+        P_Appdata["fast/appdata (personal/configs)\nHourly Snapshots + Offsite Backup"]
+        P_Photos["fast/photos (~/photos)\nDaily Snapshots + Offsite Backup"]
+        P_Storage["fast/storage (~/storage)\nDaily Snapshots + Offsite Backup"]
+        P_Cache["fast/cache (~/cache/immich-ml)\nNo Backup Snapshots"]
+    end
+
+    subgraph MediaStorage ["Media ZFS Storage"]
+        M_Appdata["fast/appdata (media/configs)\nLocal Snapshots Only"]
+        M_Cache["fast/cache (~/cache/jellyfin)\nNo Backup Snapshots"]
+        M_Media["tank/media (~/media - HDD)\nMovies, TV, Downloads\nNo Backup Snapshots"]
     end
 
     Owner -->|NetBird Full LAN| PiNetBird
-    Guest -->|NetBird Shared IP Only| PiNetBird
-    PiNetBird -->|192.168.0.100| Private_IP
-    PiNetBird -->|192.168.0.101| Shared_IP
+    Guest -->|NetBird Restricted Ports| PiNetBird
+    PiNetBird -->|192.168.0.100| PersonalServer
+    PiNetBird -->|192.168.0.101| MediaServer
     Owner -->|Encrypted DNS| PiHole
     Guest -->|Encrypted DNS| PiHole
-    DomainDNS -->|DNS-01 Challenge| NPM_Priv
-    DomainDNS -->|DNS-01 Challenge| NPM_Shared
+    DomainDNS -->|DNS-01 Challenge| NPM
 
-    Jellyseerr -->|media_bridge| ArrStack
-    SMB --> DS_Storage
-    PrivCore --> DS_Storage
-    PrivCore --> DS_Appdata
-    ArrStack --> DS_Appdata
-    ArrStack --> DS_Media
-    Immich --> DS_Photos
-    Immich --> DS_Appdata
-    Immich --> DS_Cache
-    Jellyfin --> DS_Media
-    Jellyfin --> DS_Cache
+    NPM -->|personal_net| Vault
+    NPM -->|personal_net| Immich
+    NPM -->|personal_net| Stirling
+    NPM -->|LAN 192.168.0.101| Jellyfin
+    NPM -->|LAN 192.168.0.101| Jellyseerr
+    Portainer -->|TCP 9001| PortainerAgent
+
+    SMB --> P_Storage
+    Syncthing --> P_Storage
+    Immich --> P_Photos
+    Immich --> P_Appdata
+    Immich --> P_Cache
+    Vault --> P_Appdata
+    NPM --> P_Appdata
+
+    Jellyseerr -->|media_net| ArrStack
+    ArrStack --> M_Appdata
+    ArrStack --> M_Media
+    Jellyfin --> M_Media
+    Jellyfin --> M_Cache
 ```
 
 ---
 
 ## Services Directory
 
-| Category | Service | LAN IP | Host Port | Access URL | Purpose |
+Only the **5 shared apps** (**Vaultwarden**, **Immich**, **Stirling-PDF**, **Jellyfin**, and **Jellyseerr**) are exposed through Nginx Proxy Manager (`*.madcow.fyi`). All admin tools stay off NPM and are accessed directly by IP:port over LAN or the `Admin` NetBird group.
+
+### Personal Machine (`PERSONAL_IP=192.168.0.100`, `personal/`)
+
+| Category | Service | Access | Host Port | Access URL | Purpose |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Proxy and Admin** | [Nginx Proxy Manager (Private)](https://nginxproxymanager.com) | `PRIVATE_IP` | `80`, `443`, `81` | `http://<private-ip>:81` | Private reverse proxy and SSL |
-| | [Nginx Proxy Manager (Shared)](https://nginxproxymanager.com) | `SHARED_IP` / `PRIVATE_IP` | `80`/`443` (`SHARED_IP`), `8181` (`PRIVATE_IP`) | `http://<private-ip>:8181` | Shared reverse proxy for guests |
-| | [Portainer CE](https://www.portainer.io) | `PRIVATE_IP` | `8000`, `9443` | `https://<private-ip>:9443` | Web interface for Docker containers |
-| **Storage and Drive** | [Samba (Native SMB)](https://www.samba.org) | `PRIVATE_IP` | `445`, `139` | `smb://<private-ip>/HomeDrive` | Local network drive |
-| | [Syncthing](https://syncthing.net) | `PRIVATE_IP` | `8384` | `http://<private-ip>:8384` | File sync and offline drive |
-| **Shared Services** | [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `SHARED_IP` | Via NPM Shared | `https://vault.<domain>` | Self-hosted Bitwarden password vault |
-| | [Immich](https://immich.app) | `SHARED_IP` | `2283` | `http://<shared-ip>:2283` | Self-hosted photo and video backup |
-| | [Jellyfin](https://jellyfin.org) | `SHARED_IP` | `8096` | `http://<shared-ip>:8096` | Open-source media server |
-| | [Jellyseerr](https://github.com/Fallenbagel/jellyseerr) | `SHARED_IP` | `5055` | `http://<shared-ip>:5055` | Media request interface |
-| **Private Utilities** | [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) | `PRIVATE_IP` | `8085` | `http://<private-ip>:8085` | Local PDF tool suite |
-| **Media Automation** | [Radarr](https://radarr.video) | `PRIVATE_IP` | `7878` | `http://<private-ip>:7878` | Movie collection manager |
-| | [Sonarr](https://sonarr.tv) | `PRIVATE_IP` | `8989` | `http://<private-ip>:8989` | TV series collection manager |
-| | [Bazarr](https://www.bazarr.media) | `PRIVATE_IP` | `6767` | `http://<private-ip>:6767` | Subtitle manager for Sonarr and Radarr |
-| | [Prowlarr](https://prowlarr.com) | `PRIVATE_IP` | `9696` | `http://<private-ip>:9696` | Torrent and Usenet indexer proxy |
-| | [qBittorrent](https://www.qbittorrent.org) | `PRIVATE_IP` | `8080`, `6881` | `http://<private-ip>:8080` | Torrent download client |
-| | [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) | `PRIVATE_IP` | `8191` | `http://<private-ip>:8191` | Cloudflare solver for indexers |
+| **Proxy and Admin** | [Nginx Proxy Manager](https://nginxproxymanager.com) | Admin only | `80`, `443`, `81` | `http://<personal-ip>:81` | Single reverse proxy (5 shared apps only) |
+| | [Portainer CE](https://www.portainer.io) | Admin only | `8000`, `9443` | `https://<personal-ip>:9443` | Manages Docker on both machines |
+| **Storage and Drive** | [Samba (Native SMB)](https://www.samba.org) | Admin only | `445`, `139` | `smb://<personal-ip>/HomeDrive` | Local network drive |
+| | [Syncthing](https://syncthing.net) | Admin only | `8384`, `22000`, `21027/udp` | `http://<personal-ip>:8384` | File sync and offline drive |
+| **Security** | [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | Shared (NPM) | Via NPM | `https://vault.madcow.fyi` | Self-hosted Bitwarden password vault |
+| **Photos** | [Immich](https://immich.app) | Shared (NPM) | `2283` | `https://photos.madcow.fyi` | Self-hosted photo and video backup |
+| **Utilities** | [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) | Shared (NPM) | `8085` | `https://pdf.madcow.fyi` | Local PDF tool suite |
+
+### Media Machine (`MEDIA_IP=192.168.0.101`, `media/`)
+
+| Category | Service | Access | Host Port | Access URL | Purpose |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Admin Agent** | [Portainer Agent](https://docs.portainer.io/admin/environments/add/docker/agent) | Admin only | `9001` | Connected from Portainer CE | Remote Docker management endpoint |
+| **Streaming** | [Jellyfin](https://jellyfin.org) | Shared (NPM) | `8096` | `https://jellyfin.madcow.fyi` | Open-source media server (movies and TV) |
+| | [Jellyseerr](https://github.com/Fallenbagel/jellyseerr) | Shared (NPM) | `5055` | `https://requests.madcow.fyi` | Media request interface |
+| **Automation** | [Radarr](https://radarr.video) | Admin only | `7878` | `http://<media-ip>:7878` | Movie collection manager |
+| | [Sonarr](https://sonarr.tv) | Admin only | `8989` | `http://<media-ip>:8989` | TV series collection manager |
+| | [Bazarr](https://www.bazarr.media) | Admin only | `6767` | `http://<media-ip>:6767` | Subtitle manager for Sonarr and Radarr |
+| | [Prowlarr](https://prowlarr.com) | Admin only | `9696` | `http://<media-ip>:9696` | Torrent and Usenet indexer proxy |
+| | [qBittorrent](https://www.qbittorrent.org) | Admin only | `8080`, `6881` | `http://<media-ip>:8080` | Torrent download client |
+| | [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) | Admin only | `8191` | `http://<media-ip>:8191` | Cloudflare solver for indexers |
 
 ---
 
 ## Storage Architecture and ZFS Dataset Layout
 
-The storage layout puts critical state, photos, documents, and caches on a mirrored SSD pool (`fast`), and puts bulk media on a single HDD (`tank`):
+### Personal Machine (`fast` SSD Mirror Pool)
 
-```
+```text
 ZFS SSD Mirror Pool (fast)
-├── fast/appdata (Mounted to ./configs inside ~/home-lab)
-│   ├── Settings, SQLite databases (Vaultwarden, Sonarr, Radarr, Prowlarr)
+├── fast/appdata (Mounted to ~/home-lab/personal/configs)
+│   ├── NPM data & Let's Encrypt certificates
+│   ├── Portainer CE database, Vaultwarden vault, Syncthing & Stirling-PDF configs
 │   ├── Immich PostgreSQL database & pgvector data
-│   ├── NPM certificates
-│   └──> SNAPSHOT THIS! (Lightweight, ~10-40 GB, hourly snapshots, replicated offsite)
+│   └──> SNAPSHOT & REPLICATE OFFSITE (Hourly snapshots)
 │
 ├── fast/photos (Mounted to ~/photos)
-│   ├── Immich photo and video libraries (family memories)
-│   └──> SNAPSHOT & BACKUP THIS! (Daily snapshots, replicated offsite)
+│   ├── Immich photo and video libraries
+│   └──> SNAPSHOT & REPLICATE OFFSITE (Daily snapshots)
 │
 ├── fast/storage (Mounted to ~/storage)
 │   ├── Native Samba SMB share (Live network drive)
 │   ├── Syncthing storage folder (Offline laptop sync)
-│   └──> SNAPSHOT & BACKUP THIS! (Daily snapshots, replicated offsite)
+│   └──> SNAPSHOT & REPLICATE OFFSITE (Daily snapshots)
 │
 └── fast/cache (Mounted to ~/cache)
-    ├── jellyfin/    (Transcoding chunks & image cache)
-    └── immich-ml/   (Downloaded machine learning model cache)
-    └──> EXCLUDED FROM BACKUP SNAPSHOTS (Disposable SSD cache)
+    └── immich-ml/ (Downloaded machine learning model cache)
+    └──> EXCLUDED FROM SNAPSHOTS (Disposable cache)
+```
+
+### Media Machine (`fast` SSD + `tank` HDD)
+
+```text
+ZFS SSD Pool (fast)
+├── fast/appdata (Mounted to ~/home-lab/media/configs)
+│   ├── Sonarr, Radarr, Bazarr, Prowlarr, qBittorrent, Jellyfin, Jellyseerr configs
+│   └──> LOCAL SNAPSHOTS (Lightweight rollback protection)
+│
+└── fast/cache (Mounted to ~/cache)
+    └── jellyfin/ (Transcoding chunks & image cache)
+    └──> EXCLUDED FROM SNAPSHOTS (Disposable cache)
 
 ZFS HDD Pool (tank - Single Drive, No Mirror)
 └── tank/media (Mounted to ~/media)
-    ├── downloads/   (qBittorrent active & completed downloads)
-    ├── movies/      (Curated movie library)
-    └── tv/          (Curated TV show library)
-    └──> EXCLUDED FROM BACKUP SNAPSHOTS (Multi-terabyte disposable media)
+    ├── downloads/ (qBittorrent active & completed downloads)
+    ├── movies/    (Curated movie library)
+    └── tv/        (Curated TV show library)
+    └──> EXCLUDED FROM BACKUPS (Multi-terabyte disposable media)
 ```
 
 ---
 
 ## Setup Procedure
 
-### Step 1: Install Host System Packages
+### Step 1: Prepare Both Ubuntu Hosts
 
-1. On a new Ubuntu Server installation, run these commands to update packages and install Docker, ZFS, and Samba:
+1. On **both** machines, update packages and install Docker and ZFS utilities. Install `samba` on the **personal** machine only:
 
 ```bash
-# Update system packages
 sudo apt update && sudo apt upgrade -y
-
-# Install Docker engine and Compose plugin
 curl -fsSL https://get.docker.com | sh
 sudo usermod -aG docker $USER
+sudo apt install -y zfsutils-linux
 
-# Install ZFS utilities and Samba
-sudo apt install -y zfsutils-linux samba
+# Personal machine only:
+sudo apt install -y samba
 
-# Apply docker group change to current session
 newgrp docker
-
-# Check installations
 docker --version
 docker compose version
 zfs --version
 ```
 
-2. Run these commands to check your user UID and GID:
-
-```bash
-id -u  # Expected: 1000
-id -g  # Expected: 1000
-```
-
-3. If your UID or GID is not `1000`, update `PUID` and `PGID` in the `.env` file.
+2. Check your user UID and GID (`id -u` / `id -g`). If not `1000`, update `PUID` and `PGID` in each machine's `.env` file.
 
 ---
 
-### Step 2: Set Up Two LAN IP Addresses on the Server (Netplan)
+### Step 2: Assign One Static LAN IP Per Machine (Netplan)
 
-The server uses two static LAN IP addresses on one network interface to isolate private tools from shared media services:
+Assign one static IP on each machine's Netplan config (and reserve both in your router DHCP settings):
 
-* `192.168.0.100` (`PRIVATE_IP`): Private admin UIs, personal storage, and the Private NPM proxy.
-* `192.168.0.101` (`SHARED_IP`): Jellyfin, Jellyseerr, Immich, Vaultwarden, and the Shared NPM proxy.
+- **Personal Machine (`PERSONAL_IP`)**: `192.168.0.100/24`
+- **Media Machine (`MEDIA_IP`)**: `192.168.0.101/24`
 
-1. Run this command to find your active network interface name and Netplan file:
-
-```bash
-ip -br link
-ls /etc/netplan/
-```
-
-2. Open your Netplan YAML file (for example, `/etc/netplan/50-cloud-init.yaml` or `/etc/netplan/00-installer-config.yaml`):
-
-```bash
-sudo nano /etc/netplan/<your-netplan-file>.yaml
-```
-
-3. Set two static IP addresses under `addresses` (replace `<interface>` and gateway IP with your network values):
+Example `/etc/netplan/00-installer-config.yaml`:
 
 ```yaml
 network:
@@ -199,8 +228,7 @@ network:
     <interface>:
       dhcp4: false
       addresses:
-        - 192.168.0.100/24
-        - 192.168.0.101/24
+        - 192.168.0.100/24 # Use 192.168.0.101/24 on the media machine
       routes:
         - to: default
           via: 192.168.0.1
@@ -209,7 +237,7 @@ network:
           - 192.168.0.50
 ```
 
-4. Apply the Netplan configuration and check that both IP addresses appear on the interface:
+Apply and verify:
 
 ```bash
 sudo netplan try
@@ -217,111 +245,63 @@ sudo netplan apply
 ip -4 addr show <interface>
 ```
 
-5. In your router admin panel, exclude `192.168.0.100` and `192.168.0.101` from the DHCP range (or reserve both IP addresses).
-
 ---
 
-### Step 3: Make the ZFS Pools and Cap ARC Memory
+### Step 3: Clone Repo and Create ZFS Pools & Datasets
 
-1. List your storage drives by their persistent disk IDs so drive names stay consistent after a reboot:
+Clone the repository into `~/home-lab` **before** creating dataset mountpoints on each host. For full ZFS pool creation, ARC tuning, Sanoid, and Syncoid instructions, see [docs/zfs-backup-guide.md](docs/zfs-backup-guide.md).
 
-```bash
-ls -l /dev/disk/by-id/
-```
-
-2. Make the mirrored SSD pool named `fast` for `appdata`, `photos`, `storage`, and `cache`:
-
-```bash
-sudo zpool create -o ashift=12 -O compression=lz4 fast mirror \
-    /dev/disk/by-id/<ssd-1-id> \
-    /dev/disk/by-id/<ssd-2-id>
-```
-
-3. Make the single-drive HDD pool named `tank` for bulk `media`:
-
-```bash
-sudo zpool create -o ashift=12 -O compression=lz4 tank /dev/disk/by-id/<hdd-1-id>
-```
-
-4. On a 16 GB RAM host, limit ZFS ARC to 4 GB so Immich ML and containers keep free memory:
-
-```bash
-echo "options zfs zfs_arc_max=4294967296" | sudo tee /etc/modprobe.d/zfs.conf
-sudo update-initramfs -u
-```
-
-5. Check the status of both pools:
-
-```bash
-sudo zpool status fast tank
-```
-
----
-
-### Step 4: Clone the Repository
-
-1. Clone this repository into your home directory before you make the ZFS dataset mountpoints:
+#### Personal Machine (`192.168.0.100`)
 
 ```bash
 git clone <your-repo-url> ~/home-lab
-cd ~/home-lab
-```
 
----
+# Create mirrored SSD pool 'fast' (replace disk IDs)
+sudo zpool create -o ashift=12 -O compression=lz4 fast mirror \
+    /dev/disk/by-id/<ssd-1-id> \
+    /dev/disk/by-id/<ssd-2-id>
 
-### Step 5: Prepare Storage Datasets and Directories
-
-1. Run these commands to make the ZFS datasets, directories, and user permissions:
-
-```bash
-# 1. Appdata dataset on SSD (databases and container state: atime off, system attributes on)
-sudo zfs create -o compression=lz4 -o atime=off -o xattr=sa -o mountpoint=/home/$USER/home-lab/configs fast/appdata
-
-# 2. Photos dataset on SSD (Immich photo and video libraries: backed up)
+# Create datasets
+sudo zfs create -o compression=lz4 -o atime=off -o xattr=sa -o mountpoint=/home/$USER/home-lab/personal/configs fast/appdata
 sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/photos fast/photos
-
-# 3. Personal storage dataset on SSD (SMB share and Syncthing offline drive: backed up)
 sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/storage fast/storage
-
-# 4. Cache dataset on SSD (transcodes and ML models: not backed up)
 sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/cache fast/cache
 
-# 5. Bulk media dataset on HDD (1M recordsize for video streams: not backed up)
+mkdir -p ~/cache/immich-ml
+sudo chown -R $USER:$USER ~/home-lab/personal/configs ~/photos ~/storage ~/cache
+```
+
+#### Media Machine (`192.168.0.101`)
+
+```bash
+git clone <your-repo-url> ~/home-lab
+
+# Create SSD pool 'fast' (single or mirrored) and HDD pool 'tank' (replace disk IDs)
+sudo zpool create -o ashift=12 -O compression=lz4 fast /dev/disk/by-id/<media-ssd-id>
+sudo zpool create -o ashift=12 -O compression=lz4 tank /dev/disk/by-id/<media-hdd-id>
+
+# Create datasets
+sudo zfs create -o compression=lz4 -o atime=off -o xattr=sa -o mountpoint=/home/$USER/home-lab/media/configs fast/appdata
+sudo zfs create -o compression=lz4 -o atime=off -o mountpoint=/home/$USER/cache fast/cache
 sudo zfs create -o compression=lz4 -o recordsize=1M -o mountpoint=/home/$USER/media tank/media
 
-# 6. Make cache and media subdirectories
-mkdir -p ~/cache/jellyfin ~/cache/immich-ml
-mkdir -p ~/media/downloads ~/media/movies ~/media/tv
-
-# 7. Give ownership of all datasets to your user
-sudo chown -R $USER:$USER /home/$USER/home-lab/configs /home/$USER/photos /home/$USER/storage /home/$USER/cache /home/$USER/media
+mkdir -p ~/cache/jellyfin ~/media/{downloads,movies,tv}
+sudo chown -R $USER:$USER ~/home-lab/media/configs ~/cache ~/media
 ```
 
 ---
 
-### Step 6: Set Up Personal Cloud Storage (SMB and Syncthing)
+### Step 4: Set Up Personal Cloud Storage (Personal Machine Only)
 
-Both the Samba network drive (SMB) and offline file sync (Syncthing) use the same ZFS dataset (`~/storage`).
+#### A. Samba (`HomeDrive`)
 
-#### A. Set Up Samba (SMB Share)
-
-1. Open `/etc/samba/smb.conf`:
-
-```bash
-sudo nano /etc/samba/smb.conf
-```
-
-2. Under `[global]`, restrict Samba to `PRIVATE_IP` so it does not listen on `SHARED_IP`:
+Edit `/etc/samba/smb.conf`:
 
 ```ini
 [global]
     interfaces = 192.168.0.100
     bind interfaces only = yes
-```
 
-3. Add this share block to the bottom of the file:
-
-```ini
 [HomeDrive]
     comment = Personal Cloud Storage (ZFS)
     path = /home/%u/storage
@@ -333,185 +313,110 @@ sudo nano /etc/samba/smb.conf
 ```
 
 > [!NOTE]
-> The `%u` macro expects the client username to match the Linux username. If a client uses a different username, replace `%u` with your Linux username (for example, `username`).
-
-4. Set your Samba password and restart the Samba service:
+> The `%u` macro expects the client username to match your Linux username. Replace `%u` with your literal username if clients connect differently.
 
 ```bash
 sudo smbpasswd -a $USER
 sudo systemctl restart smbd
 ```
 
-5. Connect to the share from Windows (`\\<private-ip>\HomeDrive`), macOS (`smb://<private-ip>/HomeDrive`), or a mobile file app.
+#### B. Syncthing
 
-#### B. Set Up Syncthing (Offline Sync)
+Open `http://<personal-ip>:8384`, pair your devices, and add these ignore patterns (`.stignore`):
 
-1. Open `http://<private-ip>:8384`.
-2. Install the Syncthing client on your laptop.
-   * Syncthing maps `/storage` directly to `~/storage`.
-   * When your laptop connects to the network, Syncthing sends changes to the server.
-   * ZFS snapshots then protect the updated files.
-3. In the Syncthing folder settings, add these lines to **Ignore Patterns** (`.stignore`) so OS metadata files do not sync:
-   ```
-   (?d).DS_Store
-   (?d)Thumbs.db
-   (?d)._*
-   (?d).sync
-   ```
+```text
+(?d).DS_Store
+(?d)Thumbs.db
+(?d)._*
+(?d).sync
+```
 
 ---
 
-### Step 7: Set Up Environment Variables
+### Step 5: Configure Environment Files and Start Both Stacks
 
-1. Copy the environment template file and restrict its permissions:
+#### Personal Machine
 
 ```bash
-cd ~/home-lab
+cd ~/home-lab/personal
 cp example.env .env
 chmod 600 .env
-```
+nano .env   # Set PERSONAL_IP, IMMICH_DB_PASSWORD, VAULTWARDEN_DOMAIN
 
-2. Open `.env` in an editor:
-
-```bash
-nano .env
-```
-
-3. Set these variables in `.env`:
-   * `PRIVATE_IP`: Private LAN IP address of your server (for example, `192.168.0.100`).
-   * `SHARED_IP`: Shared LAN IP address of your server (for example, `192.168.0.101`).
-   * `IMMICH_DB_PASSWORD`: Random password made with `openssl rand -hex 16`.
-   * `VAULTWARDEN_DOMAIN`: Public URL (for example, `https://vault.madcow.fyi/`).
-   * `VAULTWARDEN_SIGNUPS_ALLOWED`: Set to `true` only to register your admin account, then set back to `false`.
-
----
-
-### Step 8: Start the Stack
-
-1. Check the Compose syntax, start all containers, and check their status:
-
-```bash
-# Check compose syntax
 docker compose config
-
-# Start all containers in detached mode
 docker compose up -d
+docker compose ps
+```
 
-# Check container status
+#### Media Machine
+
+```bash
+cd ~/home-lab/media
+cp example.env .env
+chmod 600 .env
+nano .env   # Set MEDIA_IP
+
+# Restrict Portainer Agent port 9001 to the personal machine only
+sudo ufw allow from 192.168.0.100 to any port 9001 proto tcp
+
+docker compose config
+docker compose up -d
 docker compose ps
 ```
 
 ---
 
-### Step 9: Set Up Both Nginx Proxy Manager Instances and SSL
+### Step 6: Connect Portainer Agent (Media -> Personal)
+
+1. Open Portainer CE on the personal machine at `https://<personal-ip>:9443`.
+2. Go to **Environments** -> **Add environment** -> **Docker Standalone** -> **Agent**.
+3. Enter a name (for example, `media-server`) and **Environment address**: `192.168.0.101:9001`.
+4. Click **Connect**. You can now manage containers on both machines from one Portainer UI.
+
+---
+
+### Step 7: Set Up the Single Nginx Proxy Manager (`http://<personal-ip>:81`)
 
 > [!NOTE]
-> This setup does not expose your server to the public internet. Both NPM containers use the Cloudflare DNS-01 challenge to get wildcard SSL certificates with no open router ports.
->
-> If your router uses DNS Rebinding Protection, it can block public domains that point to private LAN IP addresses. Add `madcow.fyi` to your router exceptions list, or add local DNS records in Pi-hole.
+> The single NPM instance on the personal machine handles SSL (Cloudflare DNS-01 wildcard certificate for `*.madcow.fyi` and `madcow.fyi`) and reverse proxies **only the 5 shared apps** allowed for Friends and Family. Admin tools stay off NPM so Friends and Family have a hard network-level block.
 
-#### A. Set Up Private NPM (`http://<private-ip>:81`)
+1. Open `http://<personal-ip>:81`, sign in (`admin@example.com` / `changeme`), and update your email and password.
+2. Create a wildcard Let's Encrypt certificate for `*.madcow.fyi` and `madcow.fyi` using **DNS Challenge** + **Cloudflare**.
+3. Add proxy hosts for **shared personal** services (resolved on `personal_net`):
+   - `vault.madcow.fyi` -> `http://vaultwarden:80`
+   - `photos.madcow.fyi` -> `http://immich-server:2283`
+   - `pdf.madcow.fyi` -> `http://stirling-pdf:8080`
+4. Add proxy hosts for **shared media** services (reached over LAN via `MEDIA_IP`):
+   - `jellyfin.madcow.fyi` -> `http://192.168.0.101:8096`
+   - `requests.madcow.fyi` -> `http://192.168.0.101:5055`
+5. Enable **Force SSL**, **HTTP/2 Support**, and **Websockets Support** on each host using the wildcard certificate.
 
-1. Open `http://<private-ip>:81`.
-2. Log in with the default credentials (`admin@example.com` and `changeme`), then change your email and password.
-3. Add a wildcard Let's Encrypt certificate for `*.madcow.fyi` and `madcow.fyi` with **Use a DNS Challenge** and **Cloudflare**.
-4. Add proxy hosts **only for private services** on `private_net`:
-   * `portainer.madcow.fyi` -> `portainer` port `9000` (or HTTPS port `9443`)
-   * `sonarr.madcow.fyi` -> `sonarr` port `8989`
-   * `radarr.madcow.fyi` -> `radarr` port `7878`
-   * `prowlarr.madcow.fyi` -> `prowlarr` port `9696`
-   * `qbit.madcow.fyi` -> `qbittorrent` port `8080`
-5. On the **SSL** tab for each host, select your wildcard certificate and turn on **Force SSL**, **HTTP/2**, and **Websockets Support**.
-
-#### B. Set Up Shared NPM (`http://<private-ip>:8181`)
-
-The `npm-shared` admin interface binds only to `PRIVATE_IP` (`:8181`), while its HTTPS traffic binds to `SHARED_IP` (`:443`).
-
-1. Open `http://<private-ip>:8181`.
-2. Log in with the default credentials (`admin@example.com` and `changeme`), then change your email and password.
-3. Add a wildcard Let's Encrypt certificate for `*.madcow.fyi` and `madcow.fyi` with **Use a DNS Challenge** and **Cloudflare**.
-4. Add proxy hosts **only for shared services** on `shared_net`:
-   * `jellyfin.madcow.fyi` -> `jellyfin` port `8096`
-   * `requests.madcow.fyi` -> `jellyseerr` port `5055`
-   * `photos.madcow.fyi` -> `immich-server` port `2283`
-   * `vault.madcow.fyi` -> `vaultwarden` port `80`
-5. On the **SSL** tab for each host, select your wildcard certificate and turn on **Force SSL**, **HTTP/2**, and **Websockets Support**.
+> [!NOTE]
+> Do **not** add `portainer`, `npm`, `syncthing`, `sonarr`, `radarr`, `prowlarr`, `bazarr`, `qbittorrent`, or `flaresolverr` to NPM. Access them directly by IP:port over LAN or your `Admin` NetBird group.
 
 ---
 
-### Step 10: Set Up Core Services
+### Step 8: Configure Core Services
 
-1. **Vaultwarden**:
-   * Open `https://vault.madcow.fyi` and register your admin account.
-   * Edit `.env` and set `VAULTWARDEN_SIGNUPS_ALLOWED=false`.
-   * Restart the container to lock signups:
-     ```bash
-     docker compose up -d vaultwarden
-     ```
-2. **Immich**:
-   * Open `http://<shared-ip>:2283` and make the administrator account.
-   * Immich saves uploaded photos in `~/photos` (`fast/photos`).
+1. **Vaultwarden**: Open `https://vault.madcow.fyi`, create your admin account, set `VAULTWARDEN_SIGNUPS_ALLOWED=false` in `personal/.env`, and run `docker compose up -d vaultwarden` inside `~/home-lab/personal`.
+2. **Immich**: Open `http://<personal-ip>:2283` (or `https://photos.madcow.fyi`) and create your admin account. Uploads are stored in `~/photos` (`fast/photos`).
+3. **Stirling-PDF**: Optionally set `STIRLING_ENABLE_SECURITY=true` in `personal/.env` if you want login accounts enabled.
+4. **Media Stack**: Follow [docs/media-stack-guide.md](docs/media-stack-guide.md) to configure qBittorrent, Prowlarr, FlareSolverr, Radarr, Sonarr, Bazarr, Jellyfin, and Jellyseerr on the media machine.
 
 ---
 
-### Step 11: Set Up the Media Stack and TRaSH Hardlinks
+### Step 9: Standalone Raspberry Pi (Pi-hole and NetBird)
 
-1. **qBittorrent (`http://<private-ip>:8080`)**:
-   * Get the temporary password from the container logs:
-     ```bash
-     docker compose logs qbittorrent | grep -i password
-     ```
-   * Log in with username `admin` and the temporary password.
-   * Go to **Tools** -> **Options** -> **Web UI** and change your password.
-   * Go to **Tools** -> **Options** -> **Downloads** and set these paths:
-     * **Default Save Path**: `/data/downloads`
-     * **Incomplete Save Path**: `/data/downloads/incomplete`
-2. **Sonarr (`:8989`) and Radarr (`:7878`)**:
-   * Add root folder `/data/movies` in Radarr and `/data/tv` in Sonarr.
-   * Add qBittorrent as the download client (`host: qbittorrent`, `port: 8080`).
-   * Set the category to `tv` in Sonarr and `movies` in Radarr.
-3. **Jellyfin (`http://<shared-ip>:8096`)**:
-   * Add library paths `/data/movies` and `/data/tv` (mounted read-only to protect media files).
-   * Go to **Dashboard** -> **Playback** -> **Transcoding** and set the transcode path to `/cache`.
+1. Point only the **5 shared subdomains** (`vault`, `photos`, `pdf`, `jellyfin`, `requests` under `madcow.fyi`) in Pi-hole Local DNS to `PERSONAL_IP` (`192.168.0.100`). Leave bare `madcow.fyi` out so GitHub Pages resolves normally.
+2. In NetBird Cloud, define separate resources for `192.168.0.100/32` (`Personal Server`), `192.168.0.101/32` (`Media Server`), and `192.168.0.0/24` (`Complete LAN`).
+3. Allow `Friends and Family` only `TCP 443` on `Personal Server` (plus `2283`/`8085` on `Personal Server` and `8096`/`5055` on `Media Server` only if they use raw IP:port in mobile apps).
 
-For complete instructions on indexers, subtitles, and GPU transcoding, see [docs/media-stack-guide.md](docs/media-stack-guide.md).
+For full step-by-step instructions, see [docs/pihole-netbird-guide.md](docs/pihole-netbird-guide.md).
 
 ---
 
-### Step 12: Set Up the Standalone Raspberry Pi (Pi-hole and NetBird)
+### Step 10: ZFS Snapshots and Backups
 
-This Raspberry Pi keeps home DNS online at all times, even during server maintenance.
+Back up the **personal** machine offsite (`fast/appdata`, `fast/photos`, `fast/storage`). On the **media** machine, snapshot `fast/appdata` locally and exclude `tank/media` and `fast/cache`.
 
-1. Flash Raspberry Pi OS Lite on your Pi and assign a static DHCP reservation (for example, `192.168.0.50`).
-2. Run `curl -sSL https://install.pi-hole.net | bash` to install Pi-hole.
-3. Install NetBird, set Linux IP forward to on, and connect the Pi to NetBird Cloud:
-   ```bash
-   curl -fsSL https://pkgs.netbird.io/install.sh | sh
-   sudo netbird up
-   ```
-4. In NetBird Cloud, add `192.168.0.100/32` (`Private Services`), `192.168.0.101/32` (`Shared Services`), and `192.168.0.0/24` (`Complete LAN`).
-5. Select the `Raspberry` peer as the Routing Peer for all three network resources.
-6. Set the NetBird IP address of the Pi as the DNS nameserver for `Admin` and `Friends and Family`.
-7. Map shared subdomains to `SHARED_IP` and private subdomains to `PRIVATE_IP` in Pi-hole Local DNS.
-
-For detailed instructions, see [docs/pihole-netbird-guide.md](docs/pihole-netbird-guide.md).
-
----
-
-### Step 13: Take ZFS Snapshots and Prepare Backups
-
-Container state resides in `fast/appdata`, photos reside in `fast/photos`, and personal documents reside in `fast/storage`.
-
-1. Run these commands to take manual snapshots and list all snapshots:
-
-```bash
-# Take manual snapshots of critical datasets
-sudo zfs snapshot fast/appdata@manual-$(date +%F)
-sudo zfs snapshot fast/photos@manual-$(date +%F)
-sudo zfs snapshot fast/storage@manual-$(date +%F)
-
-# List snapshots
-sudo zfs list -t snapshot
-```
-
-To set up automatic snapshot retention with Sanoid and offsite replication with Syncoid, see [docs/zfs-backup-guide.md](docs/zfs-backup-guide.md).
+See [docs/zfs-backup-guide.md](docs/zfs-backup-guide.md) for Sanoid, Syncoid, and disaster recovery runbooks.

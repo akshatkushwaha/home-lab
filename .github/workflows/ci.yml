@@ -17,15 +17,22 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Check Docker Compose configuration
-        run: docker compose --env-file example.env config --quiet
+      - name: Check Personal Docker Compose configuration
+        run: docker compose -f personal/docker-compose.yml --env-file personal/example.env config --quiet
+
+      - name: Check Media Docker Compose configuration
+        run: docker compose -f media/docker-compose.yml --env-file media/example.env config --quiet
 
       - name: Check YAML files
         run: |
           python3 -m pip install --quiet pyyaml
           python3 - <<'EOF'
           import yaml
-          files = ['docker-compose.yml', '.github/workflows/ci.yml']
+          files = [
+              'personal/docker-compose.yml',
+              'media/docker-compose.yml',
+              '.github/workflows/ci.yml',
+          ]
           for path in files:
               with open(path, 'r', encoding='utf-8') as f:
                   yaml.safe_load(f)
@@ -34,7 +41,7 @@ jobs:
 
       - name: Check for tracked runtime or secret files
         run: |
-          if git ls-files | grep -E '(^|/)\.env$|^configs/|\.(key|pem|db)$'; then
+          if git ls-files | grep -E '(^|/)\.env$|(^|/)configs/|\.(key|pem|db)$'; then
             echo "Error: secret or runtime file is tracked in Git."
             exit 1
           fi

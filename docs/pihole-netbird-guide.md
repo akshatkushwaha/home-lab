@@ -1,15 +1,15 @@
 # Standalone Raspberry Pi Guide (Pi-hole and NetBird Cloud)
 
-This guide gives step-by-step instructions to set up a Raspberry Pi with **Pi-hole** for network-wide ad block and **NetBird Cloud** as a routing peer. You do not need open router ports or an exit node for remote access.
+This guide gives step-by-step instructions to set up a Raspberry Pi with **Pi-hole** for network-wide ad block and **NetBird Cloud** as a routing peer. It routes traffic cleanly to both the **Personal** (`192.168.0.100`) and **Media** (`192.168.0.101`) machines without open router ports.
 
 ---
 
 ## Architecture Goals
 
-1. **High-Availability DNS**: DNS stays online when the main home server reboots, runs ZFS scrubs, or updates containers.
+1. **High-Availability DNS**: DNS stays online when either server reboots, runs ZFS scrubs, or updates containers.
 2. **Whole-Home Ad Block**: Pi-hole blocks ads, trackers, and telemetry on smart TVs, phones, tablets, and computers with no client software.
 3. **Split-Tunnel Mobile DNS**: When you use 5G away from home, your phone connects to NetBird for ad block and LAN access at full cellular speed.
-4. **Subnet Route Bridge**: The Pi bridges your NetBird network to your home network (`192.168.0.0/24`) so you can reach local services remotely.
+4. **Subnet Route Bridge**: The Pi bridges your NetBird network to your home network (`192.168.0.0/24`) so you can reach both servers remotely.
 
 ---
 
@@ -98,7 +98,7 @@ sudo netbird up
 
 ## Step 4: Set Up Groups, Network Routes, and Policies
 
-NetBird enforces access rules between client groups and network resources. Use separate network resources so `Friends and Family` reaches only `SHARED_IP` (`192.168.0.101`).
+Use separate network resources for the **Personal** (`192.168.0.100`) and **Media** (`192.168.0.101`) machines so `Friends and Family` only reaches approved ports.
 
 ### A. Find Your LAN Subnet
 
@@ -106,7 +106,7 @@ NetBird enforces access rules between client groups and network resources. Use s
 
 ```bash
 ip route | grep default
-# Example output: default via 192.168.1.1 dev eth0 -> Subnet is 192.168.1.0/24
+# Example output: default via 192.168.0.1 dev eth0 -> Subnet is 192.168.0.0/24
 ```
 
 ### B. Make the Groups in NetBird Cloud
@@ -114,11 +114,11 @@ ip route | grep default
 2. Open the [NetBird Cloud Dashboard](https://app.netbird.io) and go to **Peers**.
 3. Find your `pihole` peer and note its **NetBird IP (`100.x.y.z`)**.
 4. Go to **Access Control** -> **Groups** and make these six groups:
-   * `Admin`: Assign your personal laptop, phone, and workstation to this group.
-   * `Raspberry`: Assign your Raspberry Pi (`pihole`) peer to this group.
-   * `Friends and Family`: Assign devices for friends and family to this group.
-   * `Private Services`: Target group for `192.168.0.100/32` (`PRIVATE_IP`).
-   * `Shared Services`: Target group for `192.168.0.101/32` (`SHARED_IP`).
+   * `Admin`: Your personal laptop, phone, and workstation.
+   * `Raspberry`: Your Raspberry Pi (`pihole`) peer.
+   * `Friends and Family`: Devices for friends and family.
+   * `Personal Server`: Target group for `192.168.0.100/32` (`PERSONAL_IP`).
+   * `Media Server`: Target group for `192.168.0.101/32` (`MEDIA_IP`).
    * `Complete LAN`: Target group for your full LAN resource (`192.168.0.0/24`).
 
 > [!NOTE]
@@ -127,13 +127,13 @@ ip route | grep default
 ### C. Add Three Network Resources
 
 5. Go to **Networks** and click **Add Network** (for example, `Homelab LAN`).
-6. Add the private server IP resource:
-   * Click **Add Resource** and enter `192.168.0.100/32` (`PRIVATE_IP`).
-   * Assign the resource to group `Private Services`.
+6. Add the **Personal** machine resource:
+   * Click **Add Resource** and enter `192.168.0.100/32` (`PERSONAL_IP`).
+   * Assign the resource to group `Personal Server`.
    * Select `Raspberry` as the **Routing Peer**.
-7. Add the shared server IP resource:
-   * Click **Add Resource** and enter `192.168.0.101/32` (`SHARED_IP`).
-   * Assign the resource to group `Shared Services`.
+7. Add the **Media** machine resource:
+   * Click **Add Resource** and enter `192.168.0.101/32` (`MEDIA_IP`).
+   * Assign the resource to group `Media Server`.
    * Select `Raspberry` as the **Routing Peer**.
 8. Add the full LAN resource:
    * Click **Add Resource** and enter `192.168.0.0/24`.
@@ -147,17 +147,23 @@ ip route | grep default
     * **Source**: `Admin`
     * **Destination**: `Raspberry`, `Complete LAN`
     * **Protocol**: `All`
-11. Add a policy for `Friends and Family` shared apps:
+11. Add a policy for `Friends and Family` on the **Personal** machine (shared apps via NPM):
     * **Source**: `Friends and Family`
-    * **Destination**: `Shared Services`
-    * **Protocol and Ports**: `TCP` ports `443`, `8096`, `5055`, and `2283`
-12. Add a policy for Pi-hole DNS queries:
+    * **Destination**: `Personal Server`
+    * **Protocol and Ports**: `TCP` port `443` *(add `2283` and `8085` only if clients connect to Immich or Stirling-PDF by raw IP:port)*
+12. *(Optional)* If Friends and Family connect to Jellyfin or Jellyseerr mobile apps using raw IP:port instead of `https://jellyfin.madcow.fyi` / `https://requests.madcow.fyi`, add a policy on the **Media** machine:
+    * **Source**: `Friends and Family`
+    * **Destination**: `Media Server`
+    * **Protocol and Ports**: `TCP` ports `8096` and `5055`
+13. Add a policy for Pi-hole DNS queries:
     * **Source**: `Admin`, `Friends and Family`
     * **Destination**: `Raspberry`
     * **Protocol and Ports**: `UDP` port `53` and `TCP` port `53`
 
 > [!NOTE]
-> `Complete LAN` (`192.168.0.0/24`) already includes `.100` and `.101`, so `Admin` does not need separate `/32` routes. Keep `Private Services` ready for future per-host policies.
+> Because **only the 5 shared apps** (`Vaultwarden`, `Immich`, `Stirling-PDF`, `Jellyfin`, and `Jellyseerr`) are added to Nginx Proxy Manager, `Friends and Family` have a hard network-level block from every admin tool (`Portainer`, `NPM`, `Syncthing`, `Samba`, `*arr`, `qBittorrent`, `FlareSolverr`).
+>
+> For the shared apps themselves, keep `VAULTWARDEN_SIGNUPS_ALLOWED=false` after account setup and create per-user accounts in Immich, Jellyfin, and Jellyseerr (optionally set `STIRLING_ENABLE_SECURITY=true` in `personal/.env`).
 
 ---
 
@@ -170,22 +176,20 @@ Set Pi-hole as the primary DNS nameserver across your NetBird network:
 3. Enter the **NetBird `100.x.y.z` IP** of your Raspberry Pi (port `53`).
 4. Leave **Match Domains** blank so all DNS queries use Pi-hole.
 5. Assign the nameserver to `Admin` and `Friends and Family`, then click **Save**.
-6. Install and turn on NetBird on your phone or laptop while on mobile data (5G), then do these checks:
-   * Open `https://canyoublockit.com/testing/` to make sure ads do not load.
-   * Check network speed to make sure only DNS queries go through the Pi while web traffic uses full cellular speed.
-   * Open `http://<shared-ip>:2283` or `smb://<private-ip>/HomeDrive` to make sure remote LAN access works.
+6. Install and turn on NetBird on your phone or laptop while on mobile data (5G), then check:
+   * Open `https://canyoublockit.com/testing/` to confirm ads are blocked.
+   * Open `http://<personal-ip>:2283` or `smb://<personal-ip>/HomeDrive` to verify personal server access.
+   * Open `http://<media-ip>:8096` to verify media server access.
 
 ---
 
 ## Step 6: Set Up Router DHCP (Home-Wide Ad Block)
 
-Set your router DHCP server to send Pi-hole DNS to all home devices:
-
 1. Log in to your home router admin panel (usually `http://192.168.0.1` or `http://192.168.1.1`).
-2. Go to the **DHCP Server** or **LAN** settings.
+2. Go to **DHCP Server** or **LAN** settings.
 3. Set **DNS Server 1 (Primary)** to the static IP of your Raspberry Pi (for example, `192.168.0.50`).
 4. Keep **DNS Server 2 (Secondary)** empty, or enter a second Pi-hole IP address.
-   * If you enter `8.8.8.8` as a secondary DNS server, devices can bypass Pi-hole and show ads.
+   * Entering `8.8.8.8` as a secondary DNS server allows devices to bypass Pi-hole.
 5. Save your settings and renew DHCP leases (or restart the router).
 
 ---
@@ -193,19 +197,16 @@ Set your router DHCP server to send Pi-hole DNS to all home devices:
 ## Step 7: Set Up Local DNS and Domain Names
 
 > [!WARNING]
-> Route Vaultwarden through your custom domain (`https://vault.madcow.fyi`) with a valid SSL certificate in Shared NPM. Modern browsers need a secure HTTPS context (Web Crypto API) to encrypt Bitwarden vaults, and Let's Encrypt cannot issue certificates for local `.home.arpa` domains.
+> Route Vaultwarden through your custom domain (`https://vault.madcow.fyi`) with a valid SSL certificate in NPM. Modern browsers require HTTPS (Web Crypto API) to encrypt Bitwarden vaults, and Let's Encrypt cannot issue certificates for local `.home.arpa` domains.
 
-Point shared domains to `SHARED_IP` (`192.168.0.101`) and private domains to `PRIVATE_IP` (`192.168.0.100`) so NetBird blocks guest access to private domains:
+Because **one Nginx Proxy Manager** runs on the **Personal** machine (`192.168.0.100`) and proxies **only the 5 shared apps**, add Local DNS records only for those 5 subdomains—all pointing to `192.168.0.100`:
 
 1. In the Pi-hole Web UI, go to **Local DNS** -> **DNS Records**.
-2. Add shared service records that point to `SHARED_IP` (`192.168.0.101`):
-   * `jellyfin.madcow.fyi` -> `192.168.0.101`
-   * `requests.madcow.fyi` -> `192.168.0.101`
-   * `photos.madcow.fyi` -> `192.168.0.101`
-   * `vault.madcow.fyi` -> `192.168.0.101`
-3. Add private service records that point to `PRIVATE_IP` (`192.168.0.100`):
-   * `portainer.madcow.fyi` -> `192.168.0.100`
-   * `npm.madcow.fyi` -> `192.168.0.100`
-   * `sonarr.madcow.fyi` -> `192.168.0.100`
-   * `radarr.madcow.fyi` -> `192.168.0.100`
-4. Add each proxy host in the correct Nginx Proxy Manager instance (`:81` for Private, `:8181` for Shared).
+2. Add these 5 records pointing to `PERSONAL_IP` (`192.168.0.100`):
+   * `vault.madcow.fyi` -> `192.168.0.100`
+   * `photos.madcow.fyi` -> `192.168.0.100`
+   * `pdf.madcow.fyi` -> `192.168.0.100`
+   * `jellyfin.madcow.fyi` -> `192.168.0.100` *(forwarded by NPM to `192.168.0.101:8096`)*
+   * `requests.madcow.fyi` -> `192.168.0.100` *(forwarded by NPM to `192.168.0.101:5055`)*
+3. Leave the bare `madcow.fyi` apex domain out of Local DNS so your GitHub Pages portal continues to resolve normally.
+4. Configure only these 5 proxy hosts in NPM at `http://192.168.0.100:81`. Admin services (`portainer`, `npm`, `syncthing`, `*arr`, `qbittorrent`, `flaresolverr`) are intentionally omitted from NPM and accessed directly by IP:port.
